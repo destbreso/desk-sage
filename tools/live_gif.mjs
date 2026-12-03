@@ -19,7 +19,7 @@ const SIZE = 400, FPS = 12, SECONDS = 10, COLOURS = 72;          // under 1.5 MB
 const SCRIPT = [[0, 'h 43200'], [0, 's idle'], [0.8, 'e tap_knock'], [5.6, 'e done_hearts']];
 // the camera: a slow swing either side of the front, once in the GIF's length, so the loop has no seam; wider, the
 // cube's edge would cut Sage's reflection, as it does on the real prism
-const view = t => ({ az: 8 + 20 * Math.sin(2 * Math.PI * t / SECONDS), el: 11 - 3 * Math.cos(2 * Math.PI * t / SECONDS), D: 118, target: { x: 0, y: 41, z: -1 } });
+const view = t => ({ az: 8 + 20 * Math.sin(2 * Math.PI * t / SECONDS), el: 22 - 3 * Math.cos(2 * Math.PI * t / SECONDS), D: 118, target: { x: 0, y: 39, z: -5 } });
 
 const web = await serveStatic(ROOT);
 const page = await browser({ width: SIZE, height: SIZE });

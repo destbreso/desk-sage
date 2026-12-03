@@ -10,11 +10,8 @@
   NS.parts = [
     // The device
     { id: "stand", group: "The device", name: "Stand (-C)", line: "holds the board face up under the cube; 50.55 by 33.10 by 36.90 mm",
-      pn: "The -C variant's black plastic stand", what: "Holds the board face up with the cube on its display, open at the back for the USB-C cable.",
-      size: "50.55 by 33.10 by 36.90", source: "Drawing (outside); photos (shape)", pos: "Drawing", posNote: "Its inside is not published: drawn from the photos." },
-    { id: "case", group: "The device", name: "Case (-B)", line: "a plastic box, 28.65 by 31.75 by 12.55 mm, slotted for the USB-C",
-      pn: "The -B variant's plastic case", what: "Boxes the board: the display shows through the top, the USB-C through a slot in one end.",
-      size: "28.65 by 31.75 by 12.55", source: "Drawing; photos", pos: "Drawing", posNote: "Whether the -C's stand holds the board in this box or bare is not published; it is drawn inside here." },
+      pn: "The -C variant's black plastic stand", what: "Holds the board bare on its standoffs, tilted back 18.7 degrees with the cube on its display, so the cube faces you as you look down at it. Open at the back, where the USB-C cable goes in.",
+      size: "50.55 by 33.10 by 36.90", source: "Drawing (outside); photos of the author's device (shape, tilt)", pos: "Drawing", posNote: "Its shape is measured on photos of the author's device; its inside is not published." },
     { id: "prism", group: "The device", name: "Prism cube", line: "25.40 by 25.40 by 25.50 mm of glass: two prisms on a diagonal that reflects the display",
       pn: "Prism cube, in the -C box", what: "Rests on the display. The diagonal between its halves reflects the display towards you and lets the room show through, so Sage seems to float in the glass.",
       size: "25.40 by 25.40 by 25.50", source: "Drawing; photos (the diagonal)", pos: "Drawing", posNote: "Its coating is not published." },
@@ -124,14 +121,14 @@
 
   // view: where the camera looks from (degrees round from the front, and up). focus: what it frames.
   NS.levels = [
-    { name: "The whole device", short: "Whole", text: "The board face up in its stand, the prism cube on its display. The diagonal inside the cube reflects the display, so Sage stands upright in the glass.",
-      callouts: ["prism", "reflection", "display", "stand"], view: { az: 24, el: 10 }, focus: "device" },
+    { name: "The whole device", short: "Whole", text: "The board face up in its stand, the prism cube on its display, both tilted back to face you as you look down at them. The diagonal inside the cube reflects the display, so Sage stands upright in the glass.",
+      callouts: ["prism", "reflection", "display", "stand"], view: { az: 24, el: 22 }, focus: "device" },
     { name: "The prism lifted off", short: "Prism off", text: "The cube only rests on the display. The board draws Sage mirrored, so its reflection in the diagonal reads the right way round.",
-      callouts: ["prism", "reflection", "display", "stand", "case"], view: { az: 34, el: 20 }, focus: "device" },
-    { name: "Out of the stand", short: "Stand", text: "The board, in its case, lifts out of the stand.",
-      callouts: ["stand", "case", "display", "prism"], view: { az: 34, el: 18 }, focus: "device" },
-    { name: "Out of its case", short: "Case", text: "The board itself: the display on top, the PCB under it, four brass standoffs at its corners.",
-      callouts: ["case", "display", "pcb", "standoffs", "prism"], view: { az: 34, el: 18 }, focus: "device" },
+      callouts: ["prism", "reflection", "display", "stand"], view: { az: 34, el: 20 }, focus: "device" },
+    { name: "Out of the stand", short: "Stand", text: "The board lifts out of the stand and comes level.",
+      callouts: ["stand", "display", "pcb", "prism"], view: { az: 34, el: 18 }, focus: "device" },
+    { name: "The board", short: "Board", text: "The board itself: the display on top, the PCB under it, four brass standoffs at its corners.",
+      callouts: ["display", "pcb", "standoffs", "prism"], view: { az: 34, el: 18 }, focus: "device" },
     { name: "The display off", short: "Display", text: "The display lifts off the board and the standoffs come away. On this side: the USB-C and three parts whose places are not published, grouped and marked.",
       callouts: ["display", "pcb", "standoffs", "usbc", "ch343", "imu", "rgb"], view: { az: 20, el: 32 }, focus: "board+display" },
     { name: "The parts off the board", short: "Parts", text: "The board turned over: every part on Waveshare's numbered photo, lifted off its pads where the photo puts it.",

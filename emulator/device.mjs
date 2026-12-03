@@ -9,8 +9,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const TAP_SLOP = 6, TAP_MS = 600;           // a press that moves less and lifts sooner is a tap, not a turn
-const HOME = { az: 20, el: 12, D: 140 };    // a little from the side and above: the cube, Sage whole in it, and the stand
-const TARGET = new THREE.Vector3(0, 37, -1);
+const HOME = { az: 20, el: 22, D: 140 };    // from above, as it sits below your eyes: the cube square to you, Sage whole in it
+const TARGET = new THREE.Vector3(0, 35, -4);
 
 function loadScript(src) {                  // model.js is a classic script, so hardware/index.html also opens from a file
   return new Promise((resolve, reject) => {

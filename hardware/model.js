@@ -12,14 +12,16 @@
   const DISP = { w: 23.4, zBack: -14.5, zFront: 8.9, active: 22.6 };
   const DISP_CZ = (DISP.zBack + DISP.zFront) / 2;
   const PRISM = { x: 12.7, y: 12.75, z: 12.7 };
-  const CASE = { w: 28.65, d: 31.75, h: 12.55, floor: 1.15, side: 1.1, end: 1.07 };
-  const STAND = { w: 33.1, d: 50.55, h: 36.9, deck: 35.4, wall: 2.1 };
+  const STAND = { w: 33.1, d: 50.55, h: 36.9, wall: 2.1, rail: 3.7 };
+  const FLOOR_Y = 24.0; // the stand's floor under the board, before the tilt
+  const DECK_Y = FLOOR_Y + 5 + PCB.t + GAP + 1.45; // the display's face, where the cube stands, before the tilt
+  const DISP_FRONT = -DISP_CZ + DISP.zFront; // the display's front edge, before the tilt
   const REFLECT = 0.9; // a beam splitter's share of the display's light, by eye
   const USB_SLOTS = { u: -0.16, du: 4.35, v: [-12.19, -8.21] };
   const LEFT_PINS = ["5V", "GND", "3V3", "IO1", "IO2", "IO3", "IO4", "IO5"];
   const RIGHT_PINS = ["IO14", "IO13", "IO12", "IO11", "IO10", "IO9", "IO8", "IO7"];
 
-  NS.dims = { PCB, M2, HDR, GAP, DISP, PRISM, CASE, STAND };
+  NS.dims = { PCB, M2, HDR, GAP, DISP, PRISM, STAND };
 
   NS.buildModel = function (THREE, addons) {
     const { mergeGeometries } = addons;
@@ -102,7 +104,6 @@
     const std = (o) => new THREE.MeshStandardMaterial(o);
     const M = {
       plastic: std({ color: 0x0b0c0c, roughness: 0.72, metalness: 0, envMapIntensity: 0.5 }),
-      caseBlack: std({ color: 0x101112, roughness: 0.5, metalness: 0, envMapIntensity: 0.6 }),
       brass: std({ color: 0xd2a650, roughness: 0.3, metalness: 1 }),
       gold: std({ color: 0xdcb45c, roughness: 0.24, metalness: 1 }),
       tin: std({ color: 0xcfd2d6, roughness: 0.28, metalness: 1 }),
@@ -124,7 +125,7 @@
       hole: std({ color: 0x050505, roughness: 0.9 }),
       hidden: new THREE.MeshBasicMaterial({ visible: false }),
       frontGlass: new THREE.MeshPhysicalMaterial({ color: 0x050607, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.28, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6, depthWrite: false }),
-      prismGlass: new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transmission: 1, thickness: 20, ior: 1.52, attenuationColor: new THREE.Color(0xe6f5ec), attenuationDistance: 260, envMapIntensity: 1.35, specularIntensity: 1, side: THREE.DoubleSide, depthWrite: false }),
+      prismGlass: new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transmission: 1, thickness: 20, ior: 1.52, attenuationColor: new THREE.Color(0xe6f5ec), attenuationDistance: 260, envMapIntensity: 1.35, specularIntensity: 1, side: THREE.FrontSide, depthWrite: false }),
       coating: new THREE.MeshPhysicalMaterial({ color: 0xcdd8dc, roughness: 0.12, metalness: 0.85, transparent: true, opacity: 0.12, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false }),
       ghost: (color) => std({ color, roughness: 0.5, transparent: true, opacity: 0.42, depthWrite: false }),
     };
@@ -731,50 +732,76 @@
       lowerHalf = lo;
     }
 
-    // ---------- the -B case: a box, the board in it, slotted for the USB-C ----------
-    const caseNode = new THREE.Group();
-    {
-      const { w, d, h, floor, side, end } = CASE;
-      const iw = w - 2 * side, wallH = h - floor;
-      const usbY = floor + 5 + PCB.t + 3.26 / 2 - floor; // the USB-C's middle, from the wall's foot
-      const back = wall([[-iw / 2, 0], [iw / 2, 0], [iw / 2, wallH], [-iw / 2, wallH]], [stadiumPath(0, usbY, 10, 4.3)], end);
-      back.rotateY(Math.PI).translate(0, floor, -d / 2);
-      const geo = merge([
-        bx(w, floor, d, 0, floor / 2, 0),
-        bx(side, wallH, d, -w / 2 + side / 2, floor + wallH / 2, 0),
-        bx(side, wallH, d, w / 2 - side / 2, floor + wallH / 2, 0),
-        bx(iw, wallH, end, 0, floor + wallH / 2, d / 2 - end / 2),
-        back,
-        bx(0.6, 0.45, d, -w / 2 + 0.3, h + 0.225, 0),
-        bx(0.6, 0.45, d, w / 2 - 0.3, h + 0.225, 0),
-      ].map((g) => (g.index ? g.toNonIndexed() : g)));
-      const g = group(mesh(geo, M.caseBlack), edges(geo));
-      addPart("case", g, V(w / 2 - 0.3, h + 0.45, -6));
-      caseNode.add(g);
+    // ---------- the -C stand, measured on photos of the author's device: the board sits in it bare, on its
+    // standoffs, tilted back with the cube so the cube's front face meets the eye of someone looking down at it ----------
+    const TILT = (18.7 * Math.PI) / 180;
+    const tiltPos = [0, -2.95, 7.64]; // puts the cube's front bottom edge where the side photo has it
+    // a closed outline with its corners rounded, a radius per corner (0: sharp)
+    function filleted(pts, radii) {
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        const P = pts[i], A = pts[(i + pts.length - 1) % pts.length], B = pts[(i + 1) % pts.length], r = radii[i] || 0;
+        if (!r) {
+          out.push(P);
+          continue;
+        }
+        const ua = [A[0] - P[0], A[1] - P[1]], ub = [B[0] - P[0], B[1] - P[1]];
+        const la = Math.hypot(...ua), lb = Math.hypot(...ub);
+        ua[0] /= la; ua[1] /= la; ub[0] /= lb; ub[1] /= lb;
+        const half = Math.acos(Math.max(-1, Math.min(1, ua[0] * ub[0] + ua[1] * ub[1]))) / 2, t = r / Math.tan(half);
+        const t1 = [P[0] + ua[0] * t, P[1] + ua[1] * t], t2 = [P[0] + ub[0] * t, P[1] + ub[1] * t];
+        const bis = [ua[0] + ub[0], ua[1] + ub[1]], lbis = Math.hypot(...bis), dc = r / Math.sin(half);
+        const c = [P[0] + (bis[0] / lbis) * dc, P[1] + (bis[1] / lbis) * dc];
+        const a1 = Math.atan2(t1[1] - c[1], t1[0] - c[0]), a2 = Math.atan2(t2[1] - c[1], t2[0] - c[0]);
+        let da = a2 - a1;
+        while (da > Math.PI) da -= 2 * Math.PI;
+        while (da < -Math.PI) da += 2 * Math.PI;
+        const n = Math.max(4, Math.ceil(Math.abs(da) * r * 2));
+        for (let k = 0; k <= n; k++) out.push([c[0] + r * Math.cos(a1 + (da * k) / n), c[1] + r * Math.sin(a1 + (da * k) / n)]);
+      }
+      return out;
     }
-
-    // ---------- the -C stand: sloping sides, open at the back for the cable, the case set in its top ----------
+    function pathOf(pts) {
+      const p = new THREE.Path();
+      p.moveTo(...pts[0]);
+      pts.slice(1).forEach((q) => p.lineTo(...q));
+      p.closePath();
+      return p;
+    }
+    const tiltPt = ([z, y]) => [z * Math.cos(TILT) - y * Math.sin(TILT) + tiltPos[2], z * Math.sin(TILT) + y * Math.cos(TILT) + tiltPos[1]];
     const standNode = new THREE.Group();
     {
-      const { w, d, h, deck, wall: tw } = STAND;
-      const zf0 = d / 2, zb0 = -d / 2, zfTop = 20.775, zbTop = -15.175;
-      const fz = (y) => zf0 + ((zfTop - zf0) * y) / h; // front face at height y
-      const bz = (y) => zb0 + ((zbTop - zb0) * y) / h;
+      const { w, wall: tw, rail } = STAND;
       const inner = w / 2 - tw;
-      const sides = [-1, 1].map((s) => slabZY([[zb0, 0], [zf0, 0], [zfTop, h], [zbTop, h]], tw).translate(s > 0 ? inner : -w / 2, 0, 0));
-      const alpha = Math.atan((zf0 - zfTop) / h), beta = Math.atan((zbTop - zb0) / h);
-      const fl = deck / Math.cos(alpha);
-      const front = wall([[-inner, 0], [-11, 0], [-11, 5.03], [11, 5.03], [11, 0], [inner, 0], [inner, fl], [-inner, fl]], null, 2.0);
-      front.rotateX(-alpha).translate(0, 0, zf0);
-      const y0 = 21.6, bl0 = y0 / Math.cos(beta), bl1 = deck / Math.cos(beta);
-      const usbY = 22.85 + CASE.floor + 5 + PCB.t + 1.63;
-      const backW = wall([[-inner, bl0], [inner, bl0], [inner, bl1], [-inner, bl1]], [stadiumPath(0, usbY / Math.cos(beta), 12, 6)], 2.0);
-      backW.rotateY(Math.PI).rotateX(beta).translate(0, 0, zb0);
-      const floorZ0 = bz(y0) + 2.1, floorZ1 = fz(y0) - 2.05;
-      const shelf = bx(2 * inner, 1.25, floorZ1 - floorZ0, 0, y0 + 0.625, (floorZ0 + floorZ1) / 2);
-      const geo = merge([...sides, front, backW, shelf].map((g) => (g.index ? g.toNonIndexed() : g)));
+      // the side as (z, y, corner radius): the front leans back 20 degrees, a shoulder rises to the crest, the top runs
+      // back along the deck to a step at the back, and the back comes down and kicks out at its foot
+      const side = [[27.26, 0, 4.2], [14.7, 34.5, 0.6], [7.05, 37.64, 11], [-15.95, 29.93, 0.3], [-15.95, 27.35, 0], [-16.4, 27.35, 0.3], [-19.9, 19.88, 6], [-22.75, 7.7, 2.5], [-27.56, 0, 2.2]];
+      const outline = filleted(side, side.map((p) => p[2]));
+      // its mark, cut through each side low down: three slanted bars and a V
+      const H = 4.2, u0 = -8.76, v0 = 6.46;
+      const mark = [0, 1].map((i) => [[5.6 * i, H], [2.6 + 5.6 * i, H], [8.4 + 5.6 * i, 0], [5.8 + 5.6 * i, 0]]);
+      mark.push([[11.4, H], [13.6, H], [15.3, 3.1], [17.0, H], [19.4, H], [15.6, 1.2]]);
+      const sideShape = new THREE.Shape(outline.map(([z, y]) => new THREE.Vector2(-z, y)));
+      mark.forEach((m) => sideShape.holes.push(pathOf(m.map(([u, v]) => [u0 + u, v0 + v]))));
+      const sides = [-1, 1].map((s) => new THREE.ExtrudeGeometry(sideShape, { depth: tw, bevelEnabled: false }).rotateY(Math.PI / 2).translate(s > 0 ? inner : -w / 2, 0, 0));
+      // above the deck the sides thicken inwards into rails either side of the cube, from 2.6 under the display's face
+      const railShape = [[12.6, 35.36], ...outline.filter(([z, y]) => y > 29 && z < 12.6 && z >= -15.95), [-15.95, 27.35], tiltPt([-14, DECK_Y - 2.6]), tiltPt([16, DECK_Y - 2.6])];
+      const rails = [-1, 1].map((s) => slabZY(railShape, rail - tw).translate(s > 0 ? w / 2 - rail : -w / 2 + tw, 0, 0));
+      // the front, between the sides: from a gap over the desk up to the display's face, a chevron cut through near its
+      // top; behind its top a ledge runs back to the display, so the screen sits flush with the front's top edge
+      const alpha = (20 * Math.PI) / 180, kf = Math.tan(alpha), gapV = 8.5 / Math.cos(alpha);
+      const [pz, py] = tiltPt([0, DECK_Y]), dz = Math.cos(TILT), dy = Math.sin(TILT);
+      const s = (27.26 - kf * py - pz) / (dz + kf * dy), topY = py + s * dy;
+      const lipV = topY / Math.cos(alpha), cv = lipV - 8.4;
+      const ledge = slabZY([tiltPt([DISP_FRONT + 0.25, DECK_Y]), [pz + s * dz, topY], [27.26 - kf * (topY - 3.5), topY - 3.5], tiltPt([DISP_FRONT + 0.25, DECK_Y - 3])], 2 * inner).translate(-inner, 0, 0);
+      const chevron = pathOf([[-4.05, cv], [-1.3, cv], [0, cv - 1.0], [1.3, cv], [4.05, cv], [0, cv - 3.15]]);
+      const front = wall([[-inner, gapV], [inner, gapV], [inner, lipV], [-inner, lipV]], [chevron], 2.0);
+      front.rotateX(-alpha).translate(0, 0, 27.26);
+      // the floor the standoffs stand on, tilted with the board; the back is open, where the board's edge shows
+      const shelf = bx(2 * inner, 1.25, 30.7, 0, FLOOR_Y - 0.625, 2.55).rotateX(-TILT).translate(...tiltPos);
+      const geo = merge([...sides, ...rails, front, ledge, shelf].map((g) => (g.index ? g.toNonIndexed() : g)));
       const g = group(mesh(geo, M.plastic), edges(geo));
-      addPart("stand", g, V(w / 2, h * 0.45, 10));
+      addPart("stand", g, V(w / 2, 16.6, 10));
       standNode.add(g);
     }
 
@@ -798,11 +825,9 @@
     }
 
     // ---------- where each node is at each level ----------
-    const board0 = [0, 22.85 + CASE.floor + 5 + PCB.t / 2, -DISP_CZ]; // the cube centred over the picture
+    const board0 = [0, FLOOR_Y + 5 + PCB.t / 2, -DISP_CZ]; // the cube centred over the picture
     const up = (p, dy, dx = 0, dz = 0) => [p[0] + dx, p[1] + dy, p[2] + dz];
-    const deckY = 22.85;
     keyed(standNode, [[0, {}], [3.5, {}], [4, { p: [64, 0, -45] }]]);
-    keyed(caseNode, [[0, { p: [0, deckY, board0[2]] }], [1.05, { p: [0, deckY, board0[2]] }], [2, { p: [0, deckY + 18, board0[2]] }], [3.5, { p: [0, deckY + 18, board0[2]] }], [4, { p: [64, 44, -45] }]]);
     keyed(pcbNode, [
       [0, { p: board0 }],
       [1.05, { p: board0 }],
@@ -837,8 +862,12 @@
     keyed(headerNodes[0], [[0, { p: [-20, 1.25, 30], r: lying }], [4.4, { p: [-20, 1.25, 30], r: lying }], [5, { p: [HDR.dx, 40 - 0.8 - 14, 0], r: standing }]]);
     keyed(headerNodes[1], [[0, { p: [-20, 1.25, 37], r: lying }], [4.45, { p: [-20, 1.25, 37], r: lying }], [5, { p: [-HDR.dx, 40 - 0.8 - 14, 0], r: standing }]]);
 
-    root.add(standNode, caseNode, pcbNode, displayNode, prismNode, parts.get("headers").group);
-    nodes.unshift(standNode, caseNode, pcbNode, displayNode, prismNode, headerNodes[0], headerNodes[1]);
+    // the board and the cube tilt back together in the stand, and come level as they lift out of it
+    const deckTilt = new THREE.Group();
+    deckTilt.add(pcbNode, displayNode, prismNode);
+    keyed(deckTilt, [[0, { p: tiltPos, r: [-TILT, 0, 0] }], [1.05, { p: tiltPos, r: [-TILT, 0, 0] }], [2, {}]]);
+    root.add(standNode, deckTilt, parts.get("headers").group);
+    nodes.unshift(standNode, deckTilt, pcbNode, displayNode, prismNode, headerNodes[0], headerNodes[1]);
 
     // each part its own materials; every mesh knows its part
     parts.forEach((p) => {
@@ -971,7 +1000,7 @@
       root.updateMatrixWorld(true);
     }
 
-    const tops = { stand: standNode, case: caseNode, pcb: pcbNode, display: displayNode, prism: prismNode, headers: parts.get("headers").group };
+    const tops = { stand: standNode, pcb: pcbNode, display: displayNode, prism: prismNode, headers: parts.get("headers").group };
     return { root, parts, update, updateReflection, setReflection, setBacklight, showPicture, reflectionCentre, tops, ready: sageReady, sageTex, headerNodes, imagePlane };
   };
 })();

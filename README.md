@@ -19,7 +19,7 @@ Here's what you'll find in this repository:
 
 The live demo is the board's emulator, served from this repository on GitHub Pages. It plays the same frames the real board will play, and it shows them on the whole device in 3D. There's nothing to install.
 
-<p align="center"><a href="https://destbreso.github.io/desk-sage/emulator/?mode=realistic"><img src="gallery/live-demo.webp?v=93b3aaa1" width="720" alt="The live demo: the device in 3D, with the board's readouts and the Serial box beside it"></a></p>
+<p align="center"><a href="https://destbreso.github.io/desk-sage/emulator/?mode=realistic"><img src="gallery/live-demo.webp?v=456f5a23" width="720" alt="The live demo: the device in 3D, with the board's readouts and the Serial box beside it"></a></p>
 
 - Drag to turn the device. Scroll to zoom.
 - Click the glass. That's a tap, and Sage answers it.
@@ -102,7 +102,7 @@ It has many more. Every one of them is in [gallery/sage/](gallery/sage/).
 
 ### The hardware
 
-<p align="center"><img src="gallery/hardware/taken-apart.gif?v=c4363db4" width="320" alt="The device taken apart level by level and put back together"> <img src="gallery/hardware/live.gif?v=176861f8" width="320" alt="The device turning slowly, with Sage alive inside the prism"></p>
+<p align="center"><img src="gallery/hardware/taken-apart.gif?v=87c01241" width="320" alt="The device taken apart level by level and put back together"> <img src="gallery/hardware/live.gif?v=b9ff72cd" width="320" alt="The device turning slowly, with Sage alive inside the prism"></p>
 
 The one on the left comes from [hardware/index.html](hardware/index.html). Open it in any browser from a clone of this repository. You can drag it around, step through the levels or play the whole assembly, and tap any part to see what it is and where its facts come from.
 

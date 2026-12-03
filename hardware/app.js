@@ -74,7 +74,7 @@
       g.fillRect(0, 0, 128, 128);
       return new THREE.CanvasTexture(c);
     })();
-    const blobs = [["stand", 48, 62, 0.7], ["case", 34, 38, 0.5], ["pcb", 32, 36, 0.45], ["display", 30, 34, 0.45], ["prism", 32, 32, 0.4]].map(([id, w, d, a]) => {
+    const blobs = [["stand", 48, 62, 0.7], ["pcb", 32, 36, 0.45], ["display", 30, 34, 0.45], ["prism", 32, 32, 0.4]].map(([id, w, d, a]) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: a }));
       m.renderOrder = -1;
       m.userData = { id, a };
@@ -129,7 +129,7 @@
 
     // ---------- the camera: each level framed from its own angle, leaving room for the callouts ----------
     const focusTops = {
-      device: ["stand", "case", "pcb", "display", "prism"],
+      device: ["stand", "pcb", "display", "prism"],
       "board+display": ["pcb", "display", "prism"],
       board: ["pcb", "headers"],
       column: ["display", "prism"],
