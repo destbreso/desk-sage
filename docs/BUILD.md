@@ -2,7 +2,7 @@
 
 What it takes to put this on a desk: what to buy, where, what it costs, and how it goes together. Prices were read from each shop on 2026-11-16, in the shop's own currency, and change; shipping and taxes are not included unless a line says so.
 
-The hardware and the code that drives it (the firmware, the Mac bridge, the emulator, the enclosure) are MIT, so anyone can build the device. Sage itself is not: its art is all rights reserved (see [LICENSE-ART.md](../LICENSE-ART.md)), and a board built from this guide plays Sage only on the author's desk. Anyone else's build runs the same engine with a character of their own.
+The hardware and the code that drives it (the firmware, the Mac bridge, the emulator, the enclosure) are MIT, so anyone can build the device. Sage itself is not open source, but its art is under CC BY-NC-ND 4.0 (see [LICENSE-ART.md](../LICENSE-ART.md)): a board built from this guide can play Sage as it is, for no money, credited to the author. Changed, or for money, it can't. Or it plays a character of your own on the same engine.
 
 ## What to buy
 

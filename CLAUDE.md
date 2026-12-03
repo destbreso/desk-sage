@@ -10,7 +10,7 @@ It is public, and it names no other project or repository of the author's: only 
 
 ## Sage is not open source
 
-- Sage's art (`design/`, every baked frame and clip of it, its voice and sounds, its pictures) is all rights reserved (`LICENSE-ART.md`); the rest is MIT. Keep the MIT notices in `LICENSE` and the credits in the README.
+- Sage's art (`design/`, every baked frame and clip of it, its voice and sounds, its pictures) is under CC BY-NC-ND 4.0 (`LICENSE-ART.md`; the author, 2026-12-03): anyone may build a device and run Sage on it, or share it, as it is and for no money; never changed, never for money. The rest is MIT. Keep the MIT notices in `LICENSE` and the credits in the README.
 - None of Lump's art comes back: not Joe's drawings, clips, sounds or skill, and not Chris's clips or clip kit (CC BY-NC, and drawn on Lump's model). The `upstream` (joebentham/desk-buddy) and `simpkins` (csimpkins22/desk-buddy) remotes are for code only; a merge from either leaves `design/` and every Lump asset out. An idea taken from their clips is rewritten for Sage, never copied.
 
 ## Who Sage is

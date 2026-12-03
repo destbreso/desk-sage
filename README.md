@@ -103,7 +103,7 @@ The one on the right is the emulator in its Realistic mode. Sage plays in the pr
 
 ## What's in this repository
 
-- **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage is mine and isn't open source (see [LICENSE-ART.md](LICENSE-ART.md)).
+- **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage isn't open source, but you can run it, just as it is, on a device of your own (CC BY-NC-ND 4.0, see [LICENSE-ART.md](LICENSE-ART.md)).
 - **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels being tapped, tilted, slid, shaken and spun through its motion sensor, and Sage's body answers. It can get new animations over Wi-Fi without being flashed again.
 - **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code and to what the terminal runs, and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
 - **The emulator** (`emulator/`) is a web page that plays the frames exactly like the board does. It plugs into the bridge as if it were the board, so I can build and try everything before the hardware is on my desk.
