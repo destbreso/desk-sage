@@ -19,7 +19,7 @@ Here's what you'll find in this repository:
 
 The live demo is the board's emulator, served from this repository on GitHub Pages. It plays the same frames the real board will play, and it shows them on the whole device in 3D. There's nothing to install.
 
-<p align="center"><a href="https://destbreso.github.io/desk-sage/emulator/?mode=realistic"><img src="gallery/live-demo.webp?v=456f5a23" width="720" alt="The live demo: the device in 3D, with the board's readouts and the Serial box beside it"></a></p>
+<p align="center"><a href="https://destbreso.github.io/desk-sage/emulator/?mode=realistic"><img src="gallery/live-demo.webp?v=cf42010f" width="720" alt="The live demo: the device in 3D, with the board's readouts and the Serial box beside it"></a></p>
 
 - Drag to turn the device. Scroll to zoom.
 - Click the glass. That's a tap, and Sage answers it.
@@ -104,27 +104,11 @@ It has many more. Every one of them is in [gallery/sage/](gallery/sage/).
 
 ### The hardware
 
-<p align="center"><img src="gallery/hardware/taken-apart.gif?v=87c01241" width="320" alt="The device taken apart level by level and put back together"> <img src="gallery/hardware/live.gif?v=b9ff72cd" width="320" alt="The device turning slowly, with Sage alive inside the prism"></p>
+<p align="center"><img src="gallery/hardware/taken-apart.gif?v=87c01241" width="320" alt="The device taken apart level by level and put back together"> <img src="gallery/hardware/live.gif?v=3a348310" width="320" alt="The device turning slowly, with Sage alive inside the prism"></p>
 
 The one on the left comes from [hardware/index.html](hardware/index.html). Open it in any browser from a clone of this repository. You can drag it around, step through the levels or play the whole assembly, and tap any part to see what it is and where its facts come from.
 
 The one on the right is the emulator in its Realistic mode. Sage plays in the prism exactly as the board will draw it, and you can turn it and tap it ([how to run it](emulator/README.md)).
-
-## Where it came from, and where I took it
-
-Sage started from Joe Bentham's desk-buddy and Chris Simpkins's fork of it. I kept their engine, and I'm grateful for it (see [Credits](#credits)). Then I took it a long way further. Here's what's new.
-
-- **It feels being moved, not just tapped.** Joe's and Chris's boards read only the accelerometer, 250 times a second, and all they look for is a tap. Mine reads the gyroscope too, about a thousand times a second. It knows which way is up even while you move it. So it can tell a tilt, a slide, a shake, a spin and a nudge apart.
-- **Its body answers.** Tilt it and Sage keeps its balance on its treads. Slide it and stop it, and Sage rolls on, nearly off the screen, then brakes and comes back. Shake it and it gets dizzy. Shake it for three seconds and it falls apart into glyphs, then pulls itself together. Spin it on the desk and its body stays behind, its eyes on you, and then it's dizzy. If it's asleep, any of that wakes it up, and the harder you move it, the crosser it wakes.
-- **It draws more than twice as fast.** I reworked how the board fills its shapes. On the board, the median frame went from 131 ms to 53, and every pixel came out the same. It draws on both cores too. And it keeps the last 44 frames it drew, so after their first round its loops play at the full 24 frames a second.
-- **A lot more fits.** Sage's moments made of glyphs were stored as pixels, up to 39 KB a frame. Now they're stored as the glyphs themselves, about 2 KB a frame. And every frame is compressed. The board unpacks them with the inflater that's already in its chip. The first time I baked all of Sage this way it took 3.6 MB. Uncompressed it would have been about 17 MB, which doesn't fit on the board.
-- **It has a mind of its own.** What Sage does is chosen by a separate mind with its own table of reactions. It never repeats itself, it takes a rest between acts, and it has the same patience as on my site. It takes a tap differently depending on the moment. It might answer a knock, dance to your beat or hold a grudge if you overdo it. The mind only hears what kind of thing happened, never what I typed.
-- **The firmware doesn't know which character it plays.** The originals name Lump's gags in the firmware. Mine picks from whatever taps and fidgets the art holds.
-- **Its antenna tells you if it can hear my Mac.** When it can't, its antenna goes dark and sends out a faint ring now and then. When my Mac is back, a bright ring shows it found it.
-- **You can trust the emulator.** The board runs in a web page, ported line for line. Every frame it draws is checked against the firmware's own code built on my Mac, and so is every sample of its motion. The real firmware also runs in a simulated ESP32-S3. You can [try it live](#try-it-live), shake it included.
-- **The hardware, taken apart in 3D.** Every part is drawn at its real size, and the stand is measured on photos of my own device.
-
-Some of what they built I left behind on purpose. Lump's sounds, its clips, the menu-bar companion and the Slack reactions were all made for Lump, so they're not here. For now Sage is silent. Its own voice is on the roadmap.
 
 ## Roadmap
 

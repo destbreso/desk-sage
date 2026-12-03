@@ -26,13 +26,13 @@ export const GESTURES = {
   'tilt-right': { label: 'Tilt ▶', did: 'tilted it to the right', seconds: 2.6, pose: t => ({ rz: -15 * outAndBack(t, 0.45, 1.7), pivot: [HALF_W, 0, 0] }) },
   'tip-toward': { label: 'Tip toward you', did: 'tipped it toward you', seconds: 2.6, pose: t => ({ rx: 12 * outAndBack(t, 0.45, 1.7), pivot: [0, 0, HALF_D] }) },
   'tip-away': { label: 'Tip away', did: 'tipped it away from you', seconds: 2.6, pose: t => ({ rx: -12 * outAndBack(t, 0.45, 1.7), pivot: [0, 0, -HALF_D] }) },
-  slide: { label: 'Slide', did: 'slid it and stopped it, and back', seconds: 3.2, pose: t => ({ x: slideX(t) }) },
+  slide: { label: 'Slide', did: 'slid it and stopped it, and back', seconds: 3.2, pose: t => ({ x: -slideX(t) }) },
   shake: { label: 'Shake', did: 'shook it', seconds: 1.8, pose: t => ({ x: shakeX(t, 1.6) }) },
   'shake-long': { label: 'Shake 3 s', did: 'shook it for 3 seconds', seconds: 3.6, pose: t => ({ x: shakeX(t, 3.4) }) },
   spin: { label: 'Spin', did: 'spun it round on the desk', seconds: 3.6, pose: t => ({ ry: spinDeg(t), x: tremble(t, 3.2), z: tremble(t + 0.37, 3.2), pivot: [0, 0, 0] }) },
 };
 
-// A push to your right and a hard stop, a pause, and back the same way: its speed rises over 0.15 s to 220 mm/s and
+// A push to your left (the coin is on the right) and a hard stop, a pause, and back the same way: its speed rises over 0.15 s to 220 mm/s and
 // drops to nothing in 0.05 s (positions integrated once, a millisecond at a time).
 const PUSH = (() => {
   const v = t => t < 0.15 ? 220 * ease(t / 0.15) : t < 0.19 ? 220 : t < 0.24 ? 220 * ease(1 - (t - 0.19) / 0.05) : 0;

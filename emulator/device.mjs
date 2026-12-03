@@ -10,8 +10,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rotation } from './gestures.mjs';
 
 const TAP_SLOP = 6, TAP_MS = 600;           // a press that moves less and lifts sooner is a tap, not a turn
-const HOME = { az: 20, el: 22, D: 140 };    // from above, as it sits below your eyes: the cube square to you, Sage whole in it
-const TARGET = new THREE.Vector3(0, 35, -4);
+const HOME = { az: 22, el: 23, D: 215 };    // from above, as it sits below your eyes: the cube square to you, Sage whole in it,
+const TARGET = new THREE.Vector3(4, 8, 0);  // and the Mac mini it sits on
 
 function loadScript(src) {                  // model.js is a classic script, so hardware/index.html also opens from a file
   return new Promise((resolve, reject) => {
@@ -71,6 +71,26 @@ export async function createDevice(host, { source, onTap, capture = false, pose 
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(52, 66).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shade), transparent: true, depthWrite: false, opacity: 0.75 }));
   shadow.position.y = 0.05;
   shadow.renderOrder = -1;
+  // for its size, drawn faint so they don't pull the eye from Sage: the Mac mini it sits on at the author's desk
+  // (127 by 127 by 50 mm, the desk under it) and a coin beside it (24.26 mm across)
+  {
+    const fill = new THREE.MeshBasicMaterial({ color: 0xd8dcd6, transparent: true, opacity: 0.07, depthWrite: false, toneMapped: false });
+    const line = new THREE.LineBasicMaterial({ color: 0xd8dcd6, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false });
+    const faint = (geo, x, y, z) => {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(geo, fill), new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), line));
+      g.position.set(x, y, z);
+      scene.add(g);
+    };
+    const r = 14, w = 127, c = new THREE.Shape();
+    c.moveTo(-w / 2 + r, -w / 2); c.lineTo(w / 2 - r, -w / 2); c.absarc(w / 2 - r, -w / 2 + r, r, -Math.PI / 2, 0);
+    c.lineTo(w / 2, w / 2 - r); c.absarc(w / 2 - r, w / 2 - r, r, 0, Math.PI / 2);
+    c.lineTo(-w / 2 + r, w / 2); c.absarc(-w / 2 + r, w / 2 - r, r, Math.PI / 2, Math.PI);
+    c.lineTo(-w / 2, -w / 2 + r); c.absarc(-w / 2 + r, -w / 2 + r, r, Math.PI, Math.PI * 1.5);
+    faint(new THREE.ExtrudeGeometry(c, { depth: 47, bevelEnabled: true, bevelThickness: 1.5, bevelSize: 1.5, bevelSegments: 3, curveSegments: 16 }).rotateX(-Math.PI / 2).translate(0, -48.5, 0), 0, 0, 4);
+    faint(new THREE.CylinderGeometry(12.13, 12.13, 1.75, 64), 40, 0.875, 22);
+    desk.position.y = -50;
+  }
   desk.visible = !capture;                               // a GIF's frames: its lines change with every turn and cost too many bytes
   scene.add(desk, shadow);
 
