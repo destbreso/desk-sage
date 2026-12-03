@@ -889,6 +889,15 @@ class MindPath(BridgeTest):
         self.hook("PermissionRequest", "a")
         self.assertEqual(self.mood(), "alert")
 
+    def test_spun_is_told_with_how_many_turns(self):
+        self.b.board_line("spun 2.5")
+        self.assertEqual(self.b.mind.told[-1], ("spun", {"turns": 2.5, "battery": None, "mood": "idle"}))
+
+    def test_spun_with_no_mind_is_dizzy(self):
+        with mock.patch.object(self.b, "mind_up", return_value=False):
+            self.b.board_line("spun 1.0")
+        self.assertIn("e tap_dizzy", self.b.dev.sent)
+
     def test_a_tap_is_told_with_its_battery(self):
         self.b.set_usage({"five_hour": {"used_percentage": 80, "resets_at": NOON + 3600}})
         self.b.tapped()

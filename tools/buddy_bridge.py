@@ -142,7 +142,7 @@ COMMANDS = [                            # a Bash command Claude ran: (pattern, w
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
 MIND_PROTOCOL = 1
 MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollback", "lint", "big_diff", "done", "compact", "hello",
-                "oops", "waiting", "idle", "busy", "usage", "tap", "shake", "moved")
+                "oops", "waiting", "idle", "busy", "usage", "tap", "shake", "moved", "spun")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
@@ -424,7 +424,7 @@ class Device:
                     # board rebooted, or it had given up on us (no heartbeat) and gone its own way
                     if "sage ready" in text or text == "resync":
                         self._call(self.on_ready)
-                    elif (text == "tap" or text.startswith(("shake", "moved ")) or text.startswith("clip gone ")) and self.on_line:
+                    elif (text == "tap" or text.startswith(("shake", "moved ", "spun ")) or text.startswith("clip gone ")) and self.on_line:
                         self._call(self.on_line, text)
                     elif text == "err pairing":
                         log.info("the board refused our pairing token: run tools/wifi_setup.py again")
@@ -1181,6 +1181,10 @@ class Buddy:
     def board_line(self, text):
         if text == "tap":
             self.tapped()
+        elif text.startswith("spun "):
+            try: turns = float(text[5:])
+            except ValueError: turns = 1.0
+            self.spun(max(0.0, min(turns, 50.0)))
         elif text.startswith("moved "):
             try: g = float(text[6:])
             except ValueError: g = 0.2
@@ -1227,6 +1231,18 @@ class Buddy:
             self.napping = True
         log.info("nap: asleep until woken")
         self.update()
+
+    def spun(self, turns):
+        """You spun the cube on the desk: it counts as you being there; the mind makes it dizzy, cross if overdone."""
+        now = time.time()
+        with self.lock:
+            was = self.mood_locked(now)
+            self.last_active, self.napping = now, False
+            frac = self.usage_frac(now)
+        log.info("spun: %.1f turns (%s)", turns, was)
+        self.update()
+        if self.react("spun", mood=was, turns=round(turns, 1), battery=None if frac is None else round(1 - frac, 2)) is None:
+            self.event("tap_dizzy")
 
     def moved(self, g):
         """The cube was slid, tilted or nudged, short of a shake (g: how hard). It counts as you being there, so asleep it

@@ -36,7 +36,8 @@
 //   w <ssid>\t<password>\t<token>\t<tz>   save Wi-Fi details (USB only; tools/wifi_setup.py
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
-// The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard), and
+// The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
+// "spun <turns>" when it was spun on the desk three quarters of a turn or more, and
 // "shake <seconds>" when it has been moved hard for one to three seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
 // twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
 // seconds the rain's dissolve and form. Moved or
@@ -228,12 +229,13 @@ static int moodIndex(const String& n);
 // Reads the flash art (si 0), or a clip into source si: its events join the list after the ones
 // already there, with its moods matched to ours by name. Every read is bounds-checked: half-written
 // or garbage data must fail cleanly (and leave Wi-Fi updates working), never crash.
-// The balance poses (sheets 20 and 21): a sequence of 3 * BALANCE_STEPS frames, lean (k - 6) * BALANCE_DEG degrees
-// at 3 * k plus 0, 1 or 2 for swinging left, still or right, then as many forward and back (toward you positive,
-// swinging away, still or toward you), if the art has them; -1 when it has none, and its body then does not answer.
-constexpr int BALANCE_STEPS = 13; constexpr float BALANCE_DEG = 5;
+// The balance poses (sheets 20, 21 and 23): a sequence of 3 * BALANCE_STEPS frames, lean (k - 6) * BALANCE_DEG
+// degrees at 3 * k plus 0, 1 or 2 for swinging left, still or right; then, if the art has them, as many forward and
+// back (toward you positive, swinging away, still or toward you), then as many turned (spun, (k - 6) * TURN_DEG
+// degrees, swinging either way or still); -1 when it has none, and its body then does not answer.
+constexpr int BALANCE_STEPS = 13; constexpr float BALANCE_DEG = 5, TURN_DEG = 10;
 static int balanceSeq = -1;
-static bool balanceBoth = false;                 // it has the forward and back poses too
+static bool balanceBoth = false, balanceTurn = false;   // it has the forward and back poses, and the turned ones
 static bool parseArt(const uint8_t* buf, size_t size, int si) {
   if (!buf || size < 16) return false;
   const uint8_t* p = buf; const uint8_t* end = buf + size;
@@ -275,7 +277,9 @@ static bool parseArt(const uint8_t* buf, size_t size, int si) {
   if (!clip) {                                   // its balance poses, if the art has them, all of them (sheet 20)
     balanceSeq = -1;
     for (int i = first; i < first + n; i++)
-      if (A.name[i] == "balance" && (A.len[i] == 3 * BALANCE_STEPS || A.len[i] == 6 * BALANCE_STEPS)) { balanceSeq = i; balanceBoth = A.len[i] == 6 * BALANCE_STEPS; }
+      if (A.name[i] == "balance" && A.len[i] % (3 * BALANCE_STEPS) == 0 && A.len[i] <= 9 * BALANCE_STEPS) {
+        balanceSeq = i; balanceBoth = A.len[i] >= 6 * BALANCE_STEPS; balanceTurn = A.len[i] == 9 * BALANCE_STEPS;
+      }
   }
   glyphs::Atlas atlas;
   if (version >= 6 && !glyphs::parseAtlas(p, end, atlas)) return false;
@@ -599,6 +603,13 @@ static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, s
 static volatile float lean = 0, slide = 0, leanRate = 0;   // leanRate: degrees a second
 // Forward and back (sheet 21): the same pendulum on the other axis, toward you positive; it does not roll that way.
 static volatile float pitch = 0, pitchRate = 0;
+// Spun on the desk (sheet 23): the cube turns under its treads and its body stays behind, turned against the spin
+// the faster it spins, and swings back to face you when it stops; degrees as the figure's yaw (positive: its face to
+// your right). turns: how far the cube was spun in the last move, said as "spun <turns>" from three quarters of one.
+static volatile float turn = 0, turnRate = 0;
+static volatile bool spunPending = false;
+static volatile float spunTurns = 0;
+constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
 constexpr float REST_Y = 0.35f / 1.0030f, REST_Z = 0.94f / 1.0030f;   // up at rest, as a unit vector
 constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
 constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
@@ -622,6 +633,7 @@ static void imuTask(void*) {
   bool first = true;
   float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
   float ph = 0, phv = 0;                                          // and the one forward and back
+  float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0;               // and its turn, the spin, and how far the cube turned
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
   for (;;) {
@@ -673,6 +685,12 @@ static void imuTask(void*) {
         ph += phv * dt;
         if (ph > LEAN_MAX) { ph = LEAN_MAX; if (phv > 0) phv = 0; } else if (ph < -LEAN_MAX) { ph = -LEAN_MAX; if (phv < 0) phv = 0; }
         pitch = ph; pitchRate = phv;
+        // spun about the vertical: the turn along up, counterclockwise seen from above positive
+        yawRate = (wx * dx + wy * dy + wz * dz) / rad;
+        yhv += (-w0 * w0 * (yh + TURN_PER_DPS * yawRate) - 2 * SWAY_DAMP * w0 * yhv) * dt;
+        yh += yhv * dt;
+        if (yh > TURN_MAX) { yh = TURN_MAX; if (yhv > 0) yhv = 0; } else if (yh < -TURN_MAX) { yh = -TURN_MAX; if (yhv < 0) yhv = 0; }
+        turn = yh; turnRate = yhv;
       }
       uint32_t ms = millis();
       bool hard = sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.3f || spin > 200;
@@ -685,9 +703,11 @@ static void imuTask(void*) {
       if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
       if (shakePending) moveShook = true;
       float strength = fmaxf(sqrtf(linX * linX + linY * linY + linZ * linZ), spin / 300);
-      if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; } if (strength > movePeak) movePeak = strength; }
+      if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; moveSpin = 0; } if (strength > movePeak) movePeak = strength; }
+      if (moveStart) moveSpin += fabsf(yawRate) * dt;
       if (moveStart && ms - lastMove > 500) {
-        if (lastMove - moveStart >= 100 && !moveShook) { movedPeak = movePeak; movedPending = true; }
+        if (moveSpin >= 270 && !moveShook) { spunTurns = moveSpin / 360; spunPending = true; }      // spun, not just moved
+        else if (lastMove - moveStart >= 100 && !moveShook) { movedPeak = movePeak; movedPending = true; }
         moveStart = 0;
       }
       if (ms - lastHard > 2000) shakeSaid = false;
@@ -905,7 +925,7 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok overlay working=%d waiting=%d unseen=%d", ovWorking, ovWaiting, ovUnseen);
     return;
   }
-  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f pitch=%.1f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)pitch, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
+  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f pitch=%.1f turn=%.0f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)pitch, (float)turn, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
   if (cmd == 'i') { say("ok imu=%s peak=%.2fg taps=%lu threshold=%.2fg", imuAddr ? "on" : "missing", (float)peakJolt, (unsigned long)tapCount, (float)tapThreshold); return; }
   if (cmd == 'T') { float t = arg.toFloat(); if (t > 0.05f && t < 4) tapThreshold = t; say("ok threshold=%.2fg", (float)tapThreshold); return; }
   if (cmd == 'c') {
@@ -1212,6 +1232,11 @@ void loop() {
     say("shake %.1f", secs);                       // the bridge's mind decides: dizzy, loosened into glyphs, or cross
     if (offline) { wokenAt = millis(); playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy"); }
   }
+  if (spunPending) {
+    spunPending = false;
+    say("spun %.1f", (float)spunTurns);            // the bridge's mind decides: dizzy, or cross if overdone
+    if (offline) { wokenAt = millis(); playEvent("tap_dizzy"); }
+  }
   if (movedPending) {
     movedPending = false;
     float g = movedPeak;
@@ -1249,14 +1274,17 @@ void loop() {
   // underneath; it rolls by the whole picture moving sideways.
   static bool balancing = false; static uint32_t settledAt = 0;
   float l = lean, lv = leanRate, sl = slide, pl = balanceBoth ? (float)pitch : 0, pv = balanceBoth ? (float)pitchRate : 0;
-  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3 || fabsf(pl) >= 2 || fabsf(pv) >= 40)) { balancing = true; settledAt = now; }
-  else if (balancing && now - settledAt > 300) balancing = false;
+  float tl = balanceTurn ? (float)turn : 0, tv = balanceTurn ? (float)turnRate : 0;
+  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3 || fabsf(pl) >= 2 || fabsf(pv) >= 40 || fabsf(tl) >= 4 || fabsf(tv) >= 60)) {
+    balancing = true; settledAt = now;
+  } else if (balancing && now - settledAt > 300) balancing = false;
   uint8_t src = A.src[curSeq];
-  if (balancing) {                               // the axis that leans more
-    bool fore = fabsf(pl) > fabsf(l);
-    float a = fore ? pl : l, v = fore ? pv : lv;
-    int k = constrain(int(lroundf(a / BALANCE_DEG)), -6, 6) + 6, m = v < -40 ? 0 : v > 40 ? 2 : 1;
-    src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * ((fore ? 3 * BALANCE_STEPS : 0) + 3 * k + m));
+  if (balancing) {                               // the axis that moves it most (a turn counts half: its range is wider)
+    int axis = fabsf(pl) > fabsf(l) ? 1 : 0;
+    if (fabsf(tl) / 2 > fmaxf(fabsf(l), fabsf(pl))) axis = 2;
+    float a = axis == 0 ? l : axis == 1 ? pl : tl, v = axis == 0 ? lv : axis == 1 ? pv : tv;
+    int k = constrain(int(lroundf(a / (axis == 2 ? TURN_DEG : BALANCE_DEG))), -6, 6) + 6, m = v < -40 ? 0 : v > 40 ? 2 : 1;
+    src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * (axis * 3 * BALANCE_STEPS + 3 * k + m));
   }
   int frame = (src << 16) | idx;
   static int drawnShift = 0;

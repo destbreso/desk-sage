@@ -134,11 +134,11 @@
   act("tap_hello", 40, (t) => ({ mood: "happy", ...hop(t, 6, 12, 6), roll: t < 20 ? 0.06 : -0.04, antenna: 1 }));
   act("tap_dizzy", 72, (t) => ({ eyes: "dizzy", roll: q(Math.sin(t / 4) * 0.14 * (1 - seg(t, 48, 72)), 0.01), headYaw: q(Math.sin(t / 6) * 0.2 * (1 - seg(t, 48, 72)), 0.02), antenna: t % 6 < 3 ? 1 : 0.3 }));
   act("done_glider", 96, (t) => ({ eyes: "glider", rise: q((t % 48) / 48, 1 / 24), antenna: 1 }));
-  // Its balance (sheets 20 and 21): while its body answers a tilt or a push, the board shows one of these instead of
+  // Its balance (sheets 20, 21 and 23): while its body answers a tilt or a push, the board shows one of these instead of
   // what was playing, chosen by its pendulums: the lean, 13 of them 5 degrees apart from -30 to +30 (top to the
   // right positive, as the board draws it), each swinging left, still and swinging right, so frame 3 * k + m for lean
-  // (k - 6) * 5 and swing m - 1; then as many forward and back (toward you positive). Each is a pose of its own, not
-  // an animation: no cartoon() springs between them.
+  // (k - 6) * 5 and swing m - 1; then as many forward and back (toward you positive), then as many turned (spun on
+  // the desk). Each is a pose of its own, not an animation: no cartoon() springs between them.
   const BALANCE_DEG = 5, BALANCE_STEPS = 13, BALANCE_SWING = 150;
   function balancePose(th, thv) {
     const r = (th * Math.PI) / 180, a = Math.abs(th);
@@ -168,8 +168,23 @@
       squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,
     };
   }
+  // Spun on the desk (sheet 23): its body turned against the spin, 13 turns 10 degrees apart from -60 to +60 (as the
+  // figure's yaw: positive, its face to your right), its head back toward you a little and lagging, startled, its
+  // eyes on you.
+  function turnPose(th, thv) {
+    const r = (th * Math.PI) / 180, a = Math.abs(th);
+    return {
+      yaw: q(r, 0.01),
+      headYaw: q(-0.25 * r - 0.0006 * thv, 0.02),
+      eyes: a >= 10 ? "startled" : null,
+      look: [q(-Math.sign(th) * Math.min(1, a / 40)), 0],
+      antennaBend: q(Math.max(-0.9, Math.min(0.9, -0.004 * thv)), 0.02),
+      mood: a < 10 ? "calm" : a < 35 ? "worried" : "upset",
+    };
+  }
+  const TURN_DEG = 10;
   CLIPS.balance = { home: "idle", seq: [] };
-  for (const pose of [balancePose, pitchPose])
+  for (const pose of [balancePose, pitchPose, (th, thv) => turnPose((th / BALANCE_DEG) * TURN_DEG, (thv / BALANCE_SWING) * 200)])
     for (let k = 0; k < BALANCE_STEPS; k++)
       for (const m of [-1, 0, 1]) CLIPS.balance.seq.push([drawing(pose((k - 6) * BALANCE_DEG, m * BALANCE_SWING)), 1]);
 

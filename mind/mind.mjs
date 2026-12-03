@@ -66,6 +66,7 @@ export class Mind {
     if (s.signal === 'tap') return this.touched(now, s);
     if (s.signal === 'shake') return this.shaken(now, s);
     if (s.signal === 'moved') return this.moved(now, s);
+    if (s.signal === 'spun') return this.spun(now, s);
     const name = Object.keys(REACTIONS).find((n) => (REACTIONS[n].on || []).some((p) => matches(p, s)));
     if (name) return this.react(name, now, s);
     return nothing(`nothing in the table for ${SIGNALS[s.signal]}${s.ok === false ? ' that failed' : ''}${s.busy ? ', with other work going on' : ''}`);
@@ -232,6 +233,14 @@ export class Mind {
     }
     if (g >= 0.5) return this.react('moved_look', now, s);
     return nothing('moved a little: its body answered');
+  }
+
+  /** Spun on the desk (sheet 23): dizzy. Its patience counts a second of being taken apart for each turn, so spun
+   *  again and again it runs out and is cross; spun while cross, it sulks. */
+  spun(now, s) {
+    const turns = Number.isFinite(Number(s.turns)) ? Math.max(0, Number(s.turns)) : 1;
+    if (now < this.crossUntil) return this.react('shaken_cross', now, s);
+    return this.spend(now, s, { apart: true, as: 'sulk' }, Math.min(3, turns)) || this.react('spun', now, s);
   }
 
   /** Out of patience: what that looks like, then cross a while (30 to 50 seconds, as on the website), a grudge until a

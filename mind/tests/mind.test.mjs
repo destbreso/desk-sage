@@ -370,6 +370,13 @@ test('a long working stretch is never one pose: busy plays something different e
   assert.ok(alone.includes('glyph_doze') && alone.every((a) => a in REACTIONS.busy_away.acts));
 });
 
+test('spun on the desk it is dizzy, and spun again and again it is cross', () => {
+  assert.equal(mindWith().signal({ signal: 'spun', turns: 1.2, now: T0, mood: 'idle' }).play, 'tap_dizzy');
+  const m = mindWith(), played = [];
+  for (let k = 0; k < 6; k++) played.push(m.signal({ signal: 'spun', turns: 2, now: T0 + k * 6, mood: 'idle' }).play);
+  assert.ok(played.includes('sulk'), `cross in the end: ${played}`);
+});
+
 test('moved in its sleep, it wakes, crosser the harder; awake, only a hard move gets a look', () => {
   const asleep = (g) => mindWith().signal({ signal: 'moved', strength: g, now: T0, mood: 'night' });
   assert.equal(asleep(0.15).play, 'cam_wake');
