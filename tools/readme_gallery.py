@@ -1,6 +1,7 @@
 """Writes the README's gallery: a typical session, a few of its moments and the hardware, each image carrying a
-fingerprint of its content (CLAUDE.md). Run it after drawing any of those GIFs again: python3 tools/readme_gallery.py"""
-import hashlib, pathlib
+fingerprint of its content (CLAUDE.md), and refreshes the fingerprints of the README's other pictures. Run it after
+drawing any of them again: python3 tools/readme_gallery.py"""
+import hashlib, pathlib, re
 
 root = pathlib.Path(__file__).resolve().parents[1]
 
@@ -52,5 +53,8 @@ out = [
 text = (root / "README.md").read_text()
 start = text.index("## Gallery")
 end = text.index("\n## ", start) + 1                  # only the gallery: up to the next section, whatever it is
-(root / "README.md").write_text(text[:start] + "\n".join(out) + "\n" + text[end:])
+text = text[:start] + "\n".join(out) + "\n" + text[end:]
+# and every other picture of the README the same way (the first one, the live demo's)
+text = re.sub(r'(gallery/[\w./-]+\.(?:gif|png|webp))\?v=[0-9a-f]{8}', lambda m: src(m.group(1)), text)
+(root / "README.md").write_text(text)
 print("gallery written:", len(MOMENTS), "moments, the session and the hardware")

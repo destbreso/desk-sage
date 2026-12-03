@@ -1,19 +1,10 @@
 # Sage on the desk
 
-Sage is the robot that lives on [destbreso.com](https://destbreso.com). This project gives it a body on my desk. You can [try it live](#try-it-live) in your browser, and the whole story of how I built it is [on my site](https://destbreso.com/projects/desk-sage).
+<p align="center"><a href="https://destbreso.github.io/desk-sage/emulator/?mode=realistic"><img src="gallery/hero.gif?v=fe4c844b" width="720" alt="Sage alive in the glass prism, on the Mac mini on my desk: it keeps its balance when the cube is tilted, falls apart into glyphs after a long shake, pulls itself together and ends happy, made of glyphs"></a></p>
 
-It lives in a small glass prism display. On the prism, black turns into glass, so its cream shell and green eyes look like they're floating in the air. It keeps me company while I work, and it reacts to what's happening on my computer, like Claude Code thinking or waiting for me, my tests passing or failing, or a push.
+Sage is the robot from [destbreso.com](https://destbreso.com), and this is its body on my desk. It lives in a little glass prism, so it looks like it's floating in the air. It keeps me company while I work and reacts to what my computer is doing. Tap it, tilt it or shake it, and it reacts to that too.
 
-Here's what you'll find in this repository:
-
-- **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage is mine and isn't open source (see [LICENSE-ART.md](LICENSE-ART.md)).
-- **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels being tapped, tilted, slid, shaken and spun through its motion sensor, and Sage's body answers. It can get new animations over Wi-Fi without being flashed again.
-- **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code and to what the terminal runs, and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
-- **The emulator** (`emulator/`) is a web page that plays the frames exactly like the board does. It plugs into the bridge as if it were the board, so I can build and try everything before the hardware is on my desk.
-- **How a moment reaches the glass** ([docs/figures/flow.html](docs/figures/flow.html)) is an interactive figure. It simulates a quarter of an hour of my work, from a Claude Code hook all the way to the board.
-- **How to build one** ([docs/BUILD.md](docs/BUILD.md)) tells you what to buy, where to get it and what it costs. The device itself is about US$27.
-- **The hardware** ([hardware/index.html](hardware/index.html)) shows the board, its display and the prism in 3D at their real size. You can turn it around, take it apart down to the smallest piece and put it back together.
-- **The tools** bake the drawings into frames, check every frame against the browser's own drawing, update the board over the air and print the stand.
+**[Try it live in your browser](https://destbreso.github.io/desk-sage/emulator/?mode=realistic)** · [How I built it](https://destbreso.com/projects/desk-sage) · [Build your own](docs/BUILD.md)
 
 ## Try it live
 
@@ -109,6 +100,17 @@ It has many more. Every one of them is in [gallery/sage/](gallery/sage/).
 The one on the left comes from [hardware/index.html](hardware/index.html). Open it in any browser from a clone of this repository. You can drag it around, step through the levels or play the whole assembly, and tap any part to see what it is and where its facts come from.
 
 The one on the right is the emulator in its Realistic mode. Sage plays in the prism exactly as the board will draw it, and you can turn it and tap it ([how to run it](emulator/README.md)).
+
+## What's in this repository
+
+- **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage is mine and isn't open source (see [LICENSE-ART.md](LICENSE-ART.md)).
+- **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels being tapped, tilted, slid, shaken and spun through its motion sensor, and Sage's body answers. It can get new animations over Wi-Fi without being flashed again.
+- **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code and to what the terminal runs, and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
+- **The emulator** (`emulator/`) is a web page that plays the frames exactly like the board does. It plugs into the bridge as if it were the board, so I can build and try everything before the hardware is on my desk.
+- **How a moment reaches the glass** ([docs/figures/flow.html](docs/figures/flow.html)) is an interactive figure. It simulates a quarter of an hour of my work, from a Claude Code hook all the way to the board.
+- **How to build one** ([docs/BUILD.md](docs/BUILD.md)) tells you what to buy, where to get it and what it costs. The device itself is about US$27.
+- **The hardware** ([hardware/index.html](hardware/index.html)) shows the board, its display and the prism in 3D at their real size. You can turn it around, take it apart down to the smallest piece and put it back together.
+- **The tools** bake the drawings into frames, check every frame against the browser's own drawing, update the board over the air and print the stand.
 
 ## Where it came from, and where I took it
 
