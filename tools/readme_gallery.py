@@ -50,6 +50,7 @@ out = [
     "",
 ]
 text = (root / "README.md").read_text()
-start, end = text.index("## Gallery"), text.index("## Roadmap")
+start = text.index("## Gallery")
+end = text.index("\n## ", start) + 1                  # only the gallery: up to the next section, whatever it is
 (root / "README.md").write_text(text[:start] + "\n".join(out) + "\n" + text[end:])
 print("gallery written:", len(MOMENTS), "moments, the session and the hardware")
