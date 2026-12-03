@@ -1,6 +1,8 @@
 // A port of firmware/src/vec.h, the board's own renderer: the same coverage method, the same
 // limits and the same RGB565 blending, so the emulator shows the board's pixels rather than the
-// browser's. Every method mirrors the one of the same name in vec.h: change one, change both.
+// browser's. Every method mirrors the one of the same name in vec.h, which also arranges the same sums for the
+// board's memory and speed (a shape's edges added a band of rows at a time, clip masks kept to their boxes, runs of
+// pixels at one coverage): a change to what vec.h draws is made in both.
 // Pixels are RGB565 in native order (vec.h without VEC_SWAPPED, as tools/vec_check.cpp builds it).
 
 export const W = 240, H = 240, STRIDE = W + 2;

@@ -25,7 +25,9 @@
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
-//   ?                 report state
+//   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height and free memory
+//   K                 checksum every instruction frame, drawn without the body colour: "k <frame> <crc32>"
+//                     each (minutes; for checking a change to the renderer on the board)
 //   W                 Wi-Fi status: connected or not, IP, signal, where the clock comes from
 //   w <ssid>\t<password>\t<token>\t<tz>   save Wi-Fi details (USB only; tools/wifi_setup.py
 //                     sends this so the password never passes through the bridge or its log),
@@ -83,6 +85,7 @@
 #include <esp_ota_ops.h>
 #include <esp_heap_caps.h>
 #include "mbedtls/sha256.h"
+#include <esp_rom_crc.h>
 #define VEC_SWAPPED                    // the sprite buffer holds byte-swapped RGB565
 #include "vec.h"
 #include "glyphs.h"
@@ -117,6 +120,22 @@ class LGFX : public lgfx::LGFX_Device {
 static LGFX tft;
 static LGFX_Sprite fb(&tft);
 static vec::Canvas cv;                 // draws instruction frames straight into fb
+// Its coverage buffer holds a band of rows (vec.h) in internal RAM: a buffer the size of the picture fits only in
+// PSRAM, where every shape's sweep over it made an illustrated frame take 130 to 180 ms. A shape's edges, written
+// and read in order, and the clip masks stay in PSRAM.
+static bool allocCanvas() {
+  for (int rows : {16, 8}) {
+    cv.acc = (float*)heap_caps_calloc(vec::STRIDE * (rows + 1), sizeof(float), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (cv.acc) { cv.band = rows; break; }
+  }
+  if (!cv.acc) cv.acc = (float*)heap_caps_calloc(vec::STRIDE * (vec::H + 1), sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  cv.edges = (vec::Edge*)heap_caps_malloc(vec::MAX_EDGES * sizeof(vec::Edge), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  cv.marks = (uint32_t*)heap_caps_calloc(vec::MARK_WORDS * cv.band, 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  cv.turns = (vec::Turn*)heap_caps_malloc(vec::TURNS * sizeof(vec::Turn), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  for (auto& m : cv.clips) m = (uint8_t*)heap_caps_malloc(vec::W * vec::H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (cv.turns) for (int k = 0; k < vec::TURNS; k++) cv.turns[k].n = -1;
+  return cv.acc && cv.edges && cv.marks;
+}
 static packed::Window win;             // compressed frames are inflated here (its buffer in PSRAM)
 static tinfl_decompressor inflater;    // tinfl's state, 10,992 bytes: static, as it is too big for the loop's stack
 
@@ -600,10 +619,29 @@ static void drawOverlay(uint32_t now) {
 // ---------- serial ----------
 static float slowestDraw = 0;         // the longest any frame took to draw since the last report, in ms
 static bool frameLog = false;          // "D 1": report every frame's draw time
+// "K": every instruction frame of the art drawn without the body colour, and a checksum of each printed as
+// "k <frame> <crc32>", so a change to the renderer is checked on the board against the one before. Takes minutes.
+static void checksumFrames() {
+  auto keep = cv.recolour; cv.recolour = nullptr;
+  const Src& S = A.srcs[0]; uint32_t n = 0;
+  for (uint16_t f = 0; f < A.nFrames; f++) {
+    uint32_t o = rd32(S.offsets + 4 * f), kind = o >> 30;
+    if (kind == 1) kind = packed::head(S.data + (o & 0x3FFFFFFF)).kind;
+    if (kind != 2) continue;
+    drawFrame(0, f);
+    Serial.printf("k %u %08lx\n", (unsigned)f, (unsigned long)esp_rom_crc32_le(0, (const uint8_t*)fb.getBuffer(), 240 * 240 * 2));
+    n++; delay(1);
+  }
+  cv.recolour = keep; lastFrame = -1;
+  say("ok checksummed %lu frames", (unsigned long)n);
+}
 static void reply() {
-  say("ok mode=%s target=%s playing=%s(%s) fps=%.1f frames=%u seqs=%u draw_ms=%.0f",
+  say("ok mode=%s target=%s playing=%s(%s) fps=%.1f frames=%u seqs=%u draw_ms=%.0f band=%d heap_kb=%u block_kb=%u psram_kb=%u",
     demo ? "demo" : offline ? "offline" : "direct", A.moodName[target].c_str(), A.name[curSeq].c_str(),
-    A.kind[curSeq] == LOOP ? "loop" : A.kind[curSeq] == TRANS ? "transition" : "event", fps, A.nFrames, A.nSeqs, slowestDraw);
+    A.kind[curSeq] == LOOP ? "loop" : A.kind[curSeq] == TRANS ? "transition" : "event", fps, A.nFrames, A.nSeqs, slowestDraw,
+    cv.band, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+    unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+    unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   slowestDraw = 0;
 }
 static void setWifi(String a);
@@ -662,6 +700,7 @@ static void handleLine(String ln, bool fromNet = false) {
   if (cmd == 'X') { tapPending = true; return; }     // pretend the glass was tapped (for testing)
   if (cmd == 'D') { frameLog = arg.toInt() != 0; say("ok framelog=%d", frameLog ? 1 : 0); return; }
   if (cmd == '?') return reply();
+  if (cmd == 'K') { if (A.ok) checksumFrames(); return; }
   say("err unknown command");
 }
 static void pollSerial() {
@@ -911,10 +950,8 @@ void setup() {
   fb.setColorDepth(16); fb.setPsram(false);
   if (!fb.createSprite(240, 240)) { fb.setPsram(true); fb.createSprite(240, 240); }
   cv.fb = (uint16_t*)fb.getBuffer(); cv.recolour = recolour8;
-  cv.acc = (float*)heap_caps_calloc(vec::STRIDE * (vec::H + 1), sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  for (auto& m : cv.clips) m = (uint8_t*)heap_caps_malloc(vec::W * vec::H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   win.buf = (uint8_t*)heap_caps_calloc(packed::WINDOW + packed::SLACK, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); win.dec = &inflater;
-  if (!cv.acc || !win.buf || !mapArt() || !parseArt(art, artSize, 0)) {
+  if (!allocCanvas() || !win.buf || !mapArt() || !parseArt(art, artSize, 0)) {
     A.ok = false;
     Serial.println("err art missing or bad (send it: tools/ota.py --art)");
     tft.setTextColor(lgfx::color565(255, 241, 220)); tft.setTextDatum(middle_center);

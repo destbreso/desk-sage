@@ -12,6 +12,8 @@ int main() {
   const int N = vec::W * vec::H;
   cv.fb = (uint16_t*)calloc(N, 2);
   cv.acc = (float*)calloc(vec::STRIDE * (vec::H + 1), sizeof(float));
+  cv.edges = (vec::Edge*)malloc(vec::MAX_EDGES * sizeof(vec::Edge));
+  cv.marks = (uint32_t*)calloc(vec::MARK_WORDS * vec::H, 4);
   for (auto& c : cv.clips) c = (uint8_t*)malloc(N);
   std::vector<uint8_t> ops, ref(N * 4);
   uint32_t len;
