@@ -228,6 +228,10 @@ static int moodIndex(const String& n);
 // Reads the flash art (si 0), or a clip into source si: its events join the list after the ones
 // already there, with its moods matched to ours by name. Every read is bounds-checked: half-written
 // or garbage data must fail cleanly (and leave Wi-Fi updates working), never crash.
+// The balance poses (sheet 20): a sequence of 3 * BALANCE_STEPS frames, lean (k - 6) * BALANCE_DEG degrees at 3 * k
+// plus 0, 1 or 2 for swinging left, still or right; -1 when the art has none, and its body then does not answer.
+constexpr int BALANCE_STEPS = 13; constexpr float BALANCE_DEG = 5;
+static int balanceSeq = -1;
 static bool parseArt(const uint8_t* buf, size_t size, int si) {
   if (!buf || size < 16) return false;
   const uint8_t* p = buf; const uint8_t* end = buf + size;
@@ -266,6 +270,10 @@ static bool parseArt(const uint8_t* buf, size_t size, int si) {
     else if (A.kind[i] == TRANS) A.transOf[A.from[i]][A.to[i]] = i;
   }
   if (!clip) for (int m = 0; m < nMoods; m++) if (A.loopOf[m] < 0) return false;
+  if (!clip) {                                   // its balance poses, if the art has them, all of them (sheet 20)
+    balanceSeq = -1;
+    for (int i = first; i < first + n; i++) if (A.name[i] == "balance" && A.len[i] == 3 * BALANCE_STEPS) balanceSeq = i;
+  }
   glyphs::Atlas atlas;
   if (version >= 6 && !glyphs::parseAtlas(p, end, atlas)) return false;
   if (!room(size_t(nFrames) * 4)) return false;
@@ -357,22 +365,24 @@ static void toKept(uint16_t idx) {
   k->idx = idx; k->r = tintR; k->g = tintG; k->b = tintB;
   k->anchored = cv.anchored; k->ax = cv.anchorX; k->ay = cv.anchorY; k->ar = cv.anchorR; k->used = ++keptClock;
 }
-// Where its treads meet the floor in the art, and their outer edges: a rigid body tips over the edge it leans toward.
-constexpr float TREAD_Y = 230, TREAD_LEFT = 85, TREAD_RIGHT = 154;
-static float leanNow = 0, slideNow = 0;            // the lean and the roll the frame being drawn takes
+// The picture moved sideways by dx pixels, the background (black) coming in behind: how it rolls on the cube's floor.
+static void rollPicture(int dx) {
+  uint16_t* px = (uint16_t*)fb.getBuffer();
+  int n = 240 - abs(dx);
+  for (int y = 0; y < 240; y++) {
+    uint16_t* row = px + y * 240;
+    if (n <= 0) { memset(row, 0, 240 * 2); continue; }
+    if (dx > 0) { memmove(row + dx, row, n * 2); memset(row, 0, dx * 2); }
+    else { memmove(row, row - dx, n * 2); memset(row + n, 0, -dx * 2); }
+  }
+}
 static void drawFrame(uint8_t src, uint16_t idx) {
   const Src& S = A.srcs[src];
   cv.anchored = false;
   uint32_t o = rd32(S.offsets + 4 * idx), kind = o >> 30;
   const uint8_t* p = S.data + (o & 0x3FFFFFFF);
   const uint8_t* end = S.end;
-  bool leaned = leanNow != 0 || slideNow != 0;
-  // rolled by slideNow, then turned over the edge of its treads it leans toward
-  float r = leanNow * 0.01745329f, c = cosf(r), sn = sinf(r), px = (leanNow > 0 ? TREAD_RIGHT : TREAD_LEFT) + slideNow;
-  float b[6] = {1, 0, 0, 1, 0, 0};
-  if (leaned) { b[0] = c; b[1] = sn; b[2] = -sn; b[3] = c; b[4] = c * (slideNow - px) + sn * TREAD_Y + px; b[5] = sn * (slideNow - px) - c * TREAD_Y + TREAD_Y; }
-  memcpy(cv.base, b, sizeof b); if (cv2) memcpy(cv2->base, b, sizeof b);
-  bool keep = keeping && !leaned && nKept && src == 0 && (kind == 1 ? packed::head(p).kind : kind) == 2;
+  bool keep = keeping && nKept && src == 0 && (kind == 1 ? packed::head(p).kind : kind) == 2;
   if (keep && fromKept(idx)) return;
   if (kind == 1) {
     packed::Head h = packed::head(p);
@@ -496,7 +506,7 @@ static void runDemo(uint32_t now) {
     demoMood = (demoMood + 1) % A.nMoods; setTarget(demoMood); demoNext = now + 6000;
     return;
   }
-  for (int k = 0; k < A.nSeqs; k++) if (A.kind[demoAct = (demoAct + 1) % A.nSeqs] == EVENT) break;
+  for (int k = 0; k < A.nSeqs; k++) if (A.kind[demoAct = (demoAct + 1) % A.nSeqs] == EVENT && demoAct != balanceSeq) break;   // the balance is poses, not an act
   demoNext = now + 1000;
   if (A.kind[demoAct] == EVENT && playEvent(A.name[demoAct])) demoNext = now + A.len[demoAct] * 1000UL / A.fps + 3000;   // and its way there
 }
@@ -583,7 +593,7 @@ static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, s
 // against the cube's tilt and lags only what its wheels do not take: rolling free it stays upright, braking it tips.
 // slide in pixels and lean in degrees as drawn (right and top to the right positive). Up at rest on this board is
 // 0, 0.35, 0.94 in the sensor's axes, and the sensor's x points to the left of the screen.
-static volatile float lean = 0, slide = 0;
+static volatile float lean = 0, slide = 0, leanRate = 0;   // leanRate: degrees a second
 constexpr float REST_Y = 0.35f / 0.9430f, REST_Z = 0.94f / 0.9430f;
 constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
 constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
@@ -648,7 +658,7 @@ static void imuTask(void*) {
         thv += (-w0 * w0 * (th + tilt + PUSH_DEG * base) - 2 * SWAY_DAMP * w0 * thv) * dt;
         th += thv * dt;
         if (th > LEAN_MAX) { th = LEAN_MAX; if (thv > 0) thv = 0; } else if (th < -LEAN_MAX) { th = -LEAN_MAX; if (thv < 0) thv = 0; }
-        lean = th;
+        lean = th; leanRate = thv;
       }
       uint32_t ms = millis();
       bool hard = sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.3f || spin > 200;
@@ -759,10 +769,7 @@ static void drawAntenna(int step) {
   if (step == -1 || !cv.anchored) return;
   int n = step >= 0 ? antenna::offline(buf, cv.anchorX, cv.anchorY, cv.anchorR, step - 1)
                     : antenna::relink(buf, cv.anchorX, cv.anchorY, cv.anchorR, -2 - step);
-  float b[6]; memcpy(b, cv.base, sizeof b);
-  const float none[6] = {1, 0, 0, 1, 0, 0}; memcpy(cv.base, none, sizeof none);   // its ball already leaned with the frame
   cv.rowLo = 0; cv.rowHi = vec::H; cv.play(buf, n);
-  memcpy(cv.base, b, sizeof b);
 }
 // a little unplugged cable, gently reaching for its socket (art that does not mark its antenna)
 static void drawOfflineMark(uint32_t now) {
@@ -1219,15 +1226,26 @@ void loop() {
   uint32_t overlayTick = now / 100;              // corner extras animate at ~10 fps
   bool ov = overlayVisible();
   int ant = antennaStep(now);                    // its antenna at 24 steps a second while a ring goes out
-  int frame = (A.src[curSeq] << 16) | idx;
-  static float drawnLean = 0, drawnSlide = 0;
-  float l = lean, sl = slide; leanNow = fabsf(l) < 1 ? 0 : l; slideNow = fabsf(sl) < 2 ? 0 : sl;   // at rest, the kept frames
-  bool moved = fabsf(leanNow - drawnLean) > 0.3f || fabsf(slideNow - drawnSlide) > 0.5f;
-  if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick) || moved) {
-    drawnLean = leanNow; drawnSlide = slideNow;
+  // While its body answers a tilt or a push it shows its balance (sheet 20) instead of what plays, which goes on
+  // underneath; it rolls by the whole picture moving sideways.
+  static bool balancing = false; static uint32_t settledAt = 0;
+  float l = lean, lv = leanRate, sl = slide;
+  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3)) { balancing = true; settledAt = now; }
+  else if (balancing && now - settledAt > 300) balancing = false;
+  uint8_t src = A.src[curSeq];
+  if (balancing) {
+    int k = constrain(int(lroundf(l / BALANCE_DEG)), -6, 6) + 6, m = lv < -40 ? 0 : lv > 40 ? 2 : 1;
+    src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * (3 * k + m));
+  }
+  int frame = (src << 16) | idx;
+  static int drawnShift = 0;
+  int shift = fabsf(sl) < 2 ? 0 : int(lroundf(sl));
+  if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick) || shift != drawnShift) {
+    drawnShift = shift;
     lastOverlayTick = overlayTick;
     uint32_t began = micros();
-    drawFrame(A.src[curSeq], idx);
+    drawFrame(src, idx);
+    if (shift) { rollPicture(shift); cv.anchorX += shift * 16; }
     drawAntenna(ant);
     uint32_t took = micros() - began;
     slowestDraw = max(slowestDraw, took / 1000.f);

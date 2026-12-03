@@ -134,6 +134,27 @@
   act("tap_hello", 40, (t) => ({ mood: "happy", ...hop(t, 6, 12, 6), roll: t < 20 ? 0.06 : -0.04, antenna: 1 }));
   act("tap_dizzy", 72, (t) => ({ eyes: "dizzy", roll: q(Math.sin(t / 4) * 0.14 * (1 - seg(t, 48, 72)), 0.01), headYaw: q(Math.sin(t / 6) * 0.2 * (1 - seg(t, 48, 72)), 0.02), antenna: t % 6 < 3 ? 1 : 0.3 }));
   act("done_glider", 96, (t) => ({ eyes: "glider", rise: q((t % 48) / 48, 1 / 24), antenna: 1 }));
+  // Its balance (sheet 20): while its body answers a tilt or a push, the board shows one of these instead of what was
+  // playing, chosen by its pendulum: the lean, 13 of them 5 degrees apart from -30 to +30 (top to the right
+  // positive, as the board draws it), each swinging left, still and swinging right, so frame 3 * k + m for lean
+  // (k - 6) * 5 and swing m - 1. Each is a pose of its own, not an animation: no cartoon() springs between them.
+  const BALANCE_DEG = 5, BALANCE_STEPS = 13, BALANCE_SWING = 150;
+  function balancePose(th, thv) {
+    const r = (th * Math.PI) / 180, a = Math.abs(th);
+    return {
+      lean: q(r * 0.9, 0.01),                                                // the body over its hips, toward the fall
+      footSide: th > 0 ? -1 : 1, foot: q(Math.min(12, a * 0.5), 0.5),         // standing on the foot it falls toward
+      roll: q(-0.35 * r * 0.9 - 0.0007 * thv, 0.01),                         // the head kept nearer level, lagging the swing
+      antennaBend: q(Math.max(-0.9, Math.min(0.9, -0.006 * thv)), 0.02),     // the antenna whipping against the swing
+      look: [q(Math.sign(th) * Math.min(1, a / 20)), a > 12 ? 0.25 : 0],     // the eyes on where it falls
+      mood: a < 6 ? "calm" : a < 18 ? "worried" : "upset",
+      squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,                         // back on both feet, fast: a small squash
+    };
+  }
+  CLIPS.balance = { home: "idle", seq: [] };
+  for (let k = 0; k < BALANCE_STEPS; k++)
+    for (const m of [-1, 0, 1]) CLIPS.balance.seq.push([drawing(balancePose((k - 6) * BALANCE_DEG, m * BALANCE_SWING)), 1]);
+
   // it loves what it sees: its eyes the website's red hearts, beating, and hearts rising from its antenna
   act("done_hearts", 72, (t) => ({ eyes: "hearts", hearts: q((t % 48) / 48, 1 / 24), antenna: 1 }));
   // a turn on the spot, all the way round: its head leading, its body following, past the front and back to it
