@@ -60,7 +60,7 @@ export class Board {
     this.target = 0; this.curMood = 0; this.curSeq = 0; this.pendingEvent = -1;
     this.moodAfter = -1;                                       // a mood asked for while an act waits that has none drawn for it: it follows the act
     this.pendingThen = -1; this.follow = -1;                   // an act that goes on at once from the pending one, and from the one playing
-    this.seqStart = 0; this.loopSince = 0; this.nextFidget = 0; this.lastFrame = -1; this.fps = 0;
+    this.seqStart = 0; this.loopSince = 0; this.loopMood = -1; this.nextFidget = 0; this.lastFrame = -1; this.fps = 0;
     this.lastTapAct = ''; this.lastFidgetAct = '';
     this.demo = false; this.demoStep = -1; this.demoMood = -1; this.demoAct = -1; this.demoNext = 0;
     // body colour: Tangerine, fading toward its goal
@@ -245,7 +245,8 @@ export class Board {
       this.pendingEvent = -1; this.follow = this.pendingThen; this.pendingThen = -1;
       return this.startSeq(e);
     }
-    this.startSeq(A.loopOf[m]); this.loopSince = this.millis();
+    if (m !== this.loopMood) { this.loopMood = m; this.loopSince = this.millis(); }   // an act played from a mood and back does not restart its clock
+    this.startSeq(A.loopOf[m]);
   }
   setTarget(m) {
     if (m < 0) { this.problem('asked for a mood this art does not have (the board would read out of bounds)'); return; }

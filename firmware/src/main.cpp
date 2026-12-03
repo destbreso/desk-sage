@@ -425,7 +425,9 @@ static void settle(int m) {  // arrived in mood m's loop
     int e = pendingEvent; pendingEvent = -1; follow = pendingThen; pendingThen = -1;
     return startSeq(e);
   }
-  startSeq(A.loopOf[m]); loopSince = millis();
+  static int loopMood = -1;                      // an act played from a mood and back does not restart its clock
+  if (m != loopMood) { loopMood = m; loopSince = millis(); }
+  startSeq(A.loopOf[m]);
 }
 static void setTarget(int m) {
   target = m;

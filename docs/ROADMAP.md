@@ -41,7 +41,6 @@ The mind is built (`mind/`, its contract in `mind/README.md`, its record in `doc
 - The mind takes a tap with `battery` only: `around`, which its contract names for a tap, is left out, so it takes the author as there, which a tap means.
 - A shake: the mind takes one (being picked up, so running out there is dizzy), but the board feels none yet (Phase 6).
 - Cross on its face: the mind keeps whether Sage is cross (it then answers taps with nothing), but the board's moods are the bridge's, so its face does not show it.
-- A long mood never varies. While a session works, Sage plays its working loop (looking down at its work) for as long as it works, an hour or more, because the bridge sends `idle` only while nothing works and nothing else varies a mood. The author, 2026-12-02, on the board: it looks stuck in that loop, as if it had priority over the rest, and when nothing is happening it should go to sleep or do things of its own. Its character asks for the same (alive and never looping): fidgets and glances during a long working stretch too, and with the author away a while, towards dozing rather than only fidgets.
 
 ## Phase 4: the author's workflow as Sage's senses
 

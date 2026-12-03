@@ -151,7 +151,15 @@ class MoodRules(BridgeTest):
     def test_night_is_midnight_to_eight(self):
         for hour, want in ((23, "idle"), (0, "night"), (7, "night"), (8, "idle")):
             self.clock.t = NOON + (hour - 12) % 24 * 3600 + 30 * 24 * 3600   # well after anything happened
+            self.b.last_active = self.clock.t - 20 * 60                       # with you still around
             self.assertEqual(self.mood(), want, f"{hour}:00")
+
+    def test_by_day_it_sleeps_when_you_have_been_gone_a_while(self):
+        self.assertEqual(self.mood(), "idle")                   # the bridge's start counts as you being there
+        self.clock.advance(bridge.AWAY_SLEEP + 1)
+        self.assertEqual(self.mood(), "night")
+        self.hook("UserPromptSubmit", "a")                      # back: awake and at work
+        self.assertEqual(self.mood(), "working")
 
     def test_regular_sleep_for_a_few_minutes_before_night(self):
         self.clock.t = NOON + 13 * 3600                         # 01:00, busy
@@ -515,6 +523,7 @@ class SlackTest(BridgeTest):
         self.api.unread["DBOSS"], self.api.latest["DBOSS"] = 1, "5.0"
         self.poll()
         self.clock.advance(bridge.SLACK_VIP_HOLD + 1)
+        self.b.last_active = self.clock()                   # you are around, so it is not asleep
         self.assertEqual(self.mood(), "idle")
         self.poll()                                         # same unread message: stays put away
         self.assertEqual(self.mood(), "idle")
@@ -853,6 +862,27 @@ class MindPath(BridgeTest):
         self.assertEqual(self.b.mind.told[-1], ("idle", {"around": True, "late": False, "mood": "idle"}))
         self.assertIn("e fidget_glance", self.b.dev.sent)
         self.assertNotIn("e fidget", self.b.dev.sent)
+
+    def test_working_asks_the_mind_every_minute_or_two(self):
+        self.hook("UserPromptSubmit", "a")
+        self.b.next_busy = 0
+        for k in range(10 * 60):
+            if k % 60 == 0: self.hook("PreToolUse", "a", tool_name="Read")    # the session keeps working
+            self.b.idle_tick(self.clock()); self.clock.advance(1)
+        busy = [c for s, c in self.b.mind.told if s == "busy"]
+        self.assertTrue(5 <= len(busy) <= 11, len(busy))
+        self.assertTrue(all(c["around"] for c in busy))
+        self.assertNotIn("idle", self.b.mind.signals())          # idling is for when nothing works
+
+    def test_working_with_you_away_asks_less_often(self):
+        self.hook("UserPromptSubmit", "a")
+        self.b.last_active = self.clock() - 31 * 60              # the session goes on without you
+        self.b.next_busy = 0
+        for k in range(20 * 60):
+            if k % 60 == 0: self.hook("PreToolUse", "a", tool_name="Read")    # it works on, with no prompt from you
+            self.b.idle_tick(self.clock()); self.clock.advance(1)
+        busy = [c for s, c in self.b.mind.told if s == "busy"]
+        self.assertTrue(4 <= len(busy) <= 9 and not any(c["around"] for c in busy), busy)
 
     def test_late_at_night_and_away(self):
         one_am = time.mktime(time.struct_time((2026, 11, 12, 1, 0, 0, 0, 0, -1)))

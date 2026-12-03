@@ -149,6 +149,16 @@ describe('on its own, over time', () => {
     assert.equal(m.b.state().target, 'longhaul');
   });
 
+  test('an act played while working does not put off longhaul', () => {
+    const m = make(TESTCARD, { draw: false }); m.cmd('h 43200');
+    m.cmd('s working'); m.run(500);
+    m.bridged(LONGHAUL_MS / 2);
+    m.cmd('e oops'); m.bridged(20000);                         // the act plays and it goes back to working
+    assert.equal(m.b.state().target, 'working');
+    m.bridged(LONGHAUL_MS / 2 - 19000);
+    assert.equal(m.b.state().target, 'longhaul');
+  });
+
   test('a minute without the bridge: offline, idle, the corner marks and the colour forgotten', () => {
     const m = make(TESTCARD, { draw: false }); m.cmd('h 43200');
     m.cmd('s working'); m.cmd('o 2 1 1'); m.cmd('c 3D8BFF'); m.run(1000);

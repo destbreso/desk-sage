@@ -9,6 +9,7 @@ export const SIGNALS = {
   conflict: 'a merge conflict', rollback: 'a rollback', lint: 'a linter ran', big_diff: 'a big diff read',
   done: 'Claude stopped', compact: 'the context compacted', hello: 'a new session after a long quiet',
   oops: 'a failed tool call', waiting: 'waiting for the author', idle: 'idle, about once a minute',
+  busy: 'a session working, about every minute or two',
   tap: 'a tap on the glass', shake: 'shaken', usage: 'the Claude usage left (its battery)', commit: 'a git commit',
 };
 
@@ -49,7 +50,7 @@ export const REACTIONS = {
   // it looks at you
   waiting: { on: [{ signal: 'waiting' }], what: 'waiting for you', priority: 'you', cooldown: 3 * 60, acts: { fidget_look: 1, fidget_glance: 1 } },
 
-  // the ones below the mind plays itself: its battery (usage), its idling (idle) and its patience (tap, shake)
+  // the ones below the mind plays itself: its battery (usage), its idling (idle, busy) and its patience (tap, shake)
   battery_low: { what: 'its battery fell below a quarter', priority: 'you', cooldown: 0, repeats: true, acts: { holo_battery: 1 } },
   // near empty, it goes to charge by itself, before it runs out
   battery_charge: { what: 'its battery nearly empty: it goes to charge', priority: 'you', cooldown: 0, repeats: true, acts: { go_charge: 1 } },
@@ -59,6 +60,11 @@ export const REACTIONS = {
   idle_late: { what: 'idle, late', priority: 'idle', cooldown: 0, acts: { ...FIDGETS, ...NOW_AND_THEN, glyph_doze: 6 } },
   // the author away: only its fidgets
   idle_away: { what: 'idle, alone', priority: 'idle', cooldown: 0, acts: FIDGETS },
+  // a long working stretch never holds one pose: it looks up, stretches, shows its screen or its world, thinks in glyphs
+  busy: { what: 'working a while', priority: 'idle', cooldown: 0,
+    acts: { fidget_glance: 6, fidget_look: 6, fidget_stretch: 6, fidget_antenna: 6, fidget_turn: 4, holo_screen_self: 2, holo_life: 1.5, holo_self: 1, glyph_think: 1.5, glyph_decode: 1, glyph_scan: 1 } },
+  // working with the author away: fewer things, and it nods off
+  busy_away: { what: 'working, alone', priority: 'idle', cooldown: 0, acts: { fidget_antenna: 4, fidget_stretch: 4, glyph_doze: 8 } },
   // how it takes a touch (mind.mjs, touched): what a tap means depends on the moment, the rhythm and your history
   tap: { what: 'a tap', priority: 'you', cooldown: 0, repeats: true, acts: { tap_hello: 1 } },
   loved: { what: 'a tap, from someone it is fond of', priority: 'you', cooldown: 90, repeats: true, acts: { done_hearts: 1 } },

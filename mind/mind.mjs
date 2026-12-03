@@ -62,6 +62,7 @@ export class Mind {
     if (!Object.hasOwn(SIGNALS, s.signal)) return nothing('not a signal it knows');
     if (s.signal === 'usage') return this.usage(now, s);
     if (s.signal === 'idle') return this.idle(now, s);
+    if (s.signal === 'busy') return this.react(s.around === false ? 'busy_away' : 'busy', now, s);
     if (s.signal === 'tap') return this.touched(now, s);
     if (s.signal === 'shake') return this.spend(now, s, { lifted: true }) || nothing(now < this.crossUntil ? this.site.CROSS_ANSWER || 'still cross' : 'shaken, and patient still');
     const name = Object.keys(REACTIONS).find((n) => (REACTIONS[n].on || []).some((p) => matches(p, s)));

@@ -122,6 +122,9 @@ NET_PORT = 4210                                    # the board's command port on
 STATE_FILE = os.path.join(HOME, "state.json")     # sessions etc. survive a bridge restart
 CLIPS_DIR = os.path.join(HOME, "clips")           # extra animations sent to the board over Wi-Fi when asked for (<name>.clip)
 IDLE_EVERY = (50, 70)                   # while idle, Sage does one thing about this often (the mind's idle signal)
+BUSY_EVERY = (60, 120)                  # while a session works, one thing about this often (the mind's busy signal),
+BUSY_AWAY_EVERY = (150, 300)            # and this often with you away, so a long session never holds one pose
+AWAY_SLEEP = 30 * 60                    # with nothing going on and you gone this long, it sleeps by day too
 COMMANDS = [                            # a Bash command Claude ran: (pattern, what it is if it worked, if it failed)
     # first: a commit's message may name anything (a test, a build, a deploy)
     (r"\bgit commit\b", "commit", None),
@@ -138,7 +141,7 @@ COMMANDS = [                            # a Bash command Claude ran: (pattern, w
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
 MIND_PROTOCOL = 1
 MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollback", "lint", "big_diff", "done", "compact", "hello",
-                "oops", "waiting", "idle", "usage", "tap")
+                "oops", "waiting", "idle", "busy", "usage", "tap")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
@@ -948,6 +951,8 @@ class Buddy:
         self.last_message = 0.0                   # Slack: the last DM or mention noticed
         self.clips_sent = {}                      # clip name -> file time of the copy the board has
         self.next_idle = time.time() + random.uniform(*IDLE_EVERY)
+        self.next_busy = time.time() + random.uniform(*BUSY_EVERY)
+        self.started = time.time()                # counts as you being around, until it knows better
         self.load_state()
         self.dev = dev or Device(self.resend, self.board_line, emulator)
         if start:
@@ -1259,7 +1264,7 @@ class Buddy:
         if "working" in eff: return "working"
         if "snoozed" in eff or any(s.get("unseen") and now - s["unseen"] < UNSEEN_SECS for s in self.sessions.values() if s is not skip):
             return "awake"
-        if not night_hour(time.localtime(now).tm_hour):
+        if not night_hour(time.localtime(now).tm_hour) and now - max(self.last_active, self.started) < AWAY_SLEEP:
             return "idle"
         # just been up to something (or you have): plain sleep for a few minutes, then the blanket comes up
         return "idle" if now - max(self.last_up, self.last_active) < NIGHT_SETTLE else "night"
@@ -1459,6 +1464,16 @@ class Buddy:
             if self.mind_up() and now >= self.next_wait_ask:
                 self.next_wait_ask = now + WAIT_ASK
                 self.react("waiting")
+            return
+        # working: one act about every minute or two, fewer with you away
+        with self.lock:
+            busy = self.mood_locked(now) == "working"
+            due = busy and now >= self.next_busy
+            if due or not busy:
+                self.next_busy = now + random.uniform(*(BUSY_EVERY if around else BUSY_AWAY_EVERY))
+        if busy:
+            if due and self.react("busy", around=around) is None:
+                self.event("fidget")
             return
         # idle: one act about every minute, counted from the last one
         with self.lock:

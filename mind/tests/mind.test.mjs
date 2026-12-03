@@ -63,6 +63,7 @@ test('each signal plays one of its reaction\'s acts', () => {
     [{ signal: 'deploy', ok: true }, 'deploy'], [{ signal: 'conflict' }, 'conflict'], [{ signal: 'compact' }, 'compact'],
     [{ signal: 'hello' }, 'hello'], [{ signal: 'waiting' }, 'waiting'], [{ signal: 'tap' }, 'tap'],
     [{ signal: 'idle', around: true }, 'idle'], [{ signal: 'idle', around: false }, 'idle_away'],
+    [{ signal: 'busy', around: true }, 'busy'], [{ signal: 'busy', around: false }, 'busy_away'],
   ];
   for (const [s, reaction] of cases) {
     const d = mindWith().signal({ ...s, now: T0, mood: 'idle' });
@@ -344,3 +345,14 @@ test('a failed tool call startles it, and a commit gets a nod', () => {
   assert.equal(m.signal({ signal: 'commit', now: T0 + 100, mood: 'working' }).play, 'nod');
 });
 
+
+test('a long working stretch is never one pose: busy plays something different each time, and nods off alone', () => {
+  const m = mindWith(), played = [];
+  for (let k = 0; k < 60; k++) played.push(m.signal({ signal: 'busy', around: true, now: T0 + k * 90, mood: 'working' }).play);
+  assert.ok(played.every(Boolean), 'something every time');
+  for (let k = 1; k < played.length; k++) assert.notEqual(played[k], played[k - 1], 'never the same twice running');
+  assert.ok(new Set(played).size >= 6, `a range of things: ${[...new Set(played)]}`);
+  const alone = [];
+  for (let k = 0; k < 30; k++) alone.push(mindWith().signal({ signal: 'busy', around: false, now: T0 + k, mood: 'working' }).play);
+  assert.ok(alone.includes('glyph_doze') && alone.every((a) => a in REACTIONS.busy_away.acts));
+});

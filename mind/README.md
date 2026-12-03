@@ -55,6 +55,7 @@ Never in a message: a command, a prompt, a path or any output of the author's wo
 | `oops` | | a tool call failed while working, and no signal above played an act | `work_oops`, a start it shakes off, twenty seconds apart |
 | `waiting` | | a session has waited for the author more than a minute, every 30 s while it waits | `fidget_look`, `fidget_glance`, three minutes apart |
 | `idle` | `around`, `late` | about once a minute while idle; `around`: the author was active in the last half hour; `late`: the night window (from midnight to eight) | mostly fidgets, now and then the camera, a hologram or the rain; late, `holo_clock` once a night and `glyph_doze` now and then; away, only fidgets |
+| `busy` | `around` | about every minute or two while a session works (every two and a half to five minutes with the author away), so a long session never holds one pose | it looks up, glances, stretches, moves its antenna or turns, now and then shows its screen or its world as a hologram or thinks in glyphs; away, fewer things, and it nods off (`glyph_doze`) |
 | `usage` | `battery` | the Claude usage left (one minus the busier window's share) changed | `holo_battery` when it falls below a quarter, then not until it has been back above; `go_charge` when it is near empty (3% or less), once, before it runs out |
 | `tap` | `battery`, `around` | the board felt a tap | it depends on the moment, the rhythm and your history with it (below) |
 | `shake` | `battery` | not sent yet: the board feels no shake | a lift, for its patience |
