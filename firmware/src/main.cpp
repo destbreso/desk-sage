@@ -605,7 +605,8 @@ static volatile float lean = 0, slide = 0, leanRate = 0;   // leanRate: degrees 
 static volatile float pitch = 0, pitchRate = 0;
 // Spun on the desk (sheet 23): the cube turns under its treads and its body stays behind, turned against the spin
 // the faster it spins, and swings back to face you when it stops; degrees as the figure's yaw (positive: its face to
-// your right). turns: how far the cube was spun in the last move, said as "spun <turns>" from three quarters of one.
+// your right). Spun by hand it turns in pushes, so how far it turned is summed across them and forgotten slowly (60
+// degrees a second while it is still): a whole turn is said as "spun <turns>" once the spinning stops.
 static volatile float turn = 0, turnRate = 0;
 static volatile bool spunPending = false;
 static volatile float spunTurns = 0;
@@ -633,7 +634,8 @@ static void imuTask(void*) {
   bool first = true;
   float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
   float ph = 0, phv = 0;                                          // and the one forward and back
-  float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0;               // and its turn, the spin, and how far the cube turned
+  float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0, spinSum = 0;  // its turn, the spin, how far the cube turned
+  uint32_t lastSpin = 0;
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
   for (;;) {
@@ -705,9 +707,12 @@ static void imuTask(void*) {
       float strength = fmaxf(sqrtf(linX * linX + linY * linY + linZ * linZ), spin / 300);
       if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; moveSpin = 0; } if (strength > movePeak) movePeak = strength; }
       if (moveStart) moveSpin += fabsf(yawRate) * dt;
+      if (fabsf(yawRate) > 60) { spinSum += fabsf(yawRate) * dt; lastSpin = ms; }
+      else if (spinSum > 0 && ms - lastSpin > 300) spinSum = fmaxf(0, spinSum - 60 * dt);
+      if (spinSum >= 360 && ms - lastSpin > 600) { spunTurns = spinSum / 360; spunPending = true; spinSum = 0; }
       if (moveStart && ms - lastMove > 500) {
-        if (moveSpin >= 270 && !moveShook) { spunTurns = moveSpin / 360; spunPending = true; }      // spun, not just moved
-        else if (lastMove - moveStart >= 100 && !moveShook) { movedPeak = movePeak; movedPending = true; }
+        // a move that was mostly a spin is the spin's, not a move of its own
+        if (lastMove - moveStart >= 100 && !moveShook && moveSpin < 90) { movedPeak = movePeak; movedPending = true; }
         moveStart = 0;
       }
       if (ms - lastHard > 2000) shakeSaid = false;
