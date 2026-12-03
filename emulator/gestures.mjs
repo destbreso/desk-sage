@@ -69,10 +69,16 @@ const apply = (R, v) => R.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
 const applyT = (R, v) => [0, 1, 2].map(j => R[0][j] * v[0] + R[1][j] * v[1] + R[2][j] * v[2]);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
-// where a point of the device is in the world at this pose: turned about the pivot, then moved
+// where the device is at this pose: turned on the desk (ry), tipped and tilted about the pivot (an edge it rests on, in
+// its own axes), then moved; a point v of it goes to at + Ry (c + Rt (v - c)), which is R v + t
+export function placement(p) {
+  const R = rotation(p), Ry = rotation({ ry: p.ry }), c = p.pivot || [0, 0, 0], at = [p.x || 0, p.y || 0, p.z || 0];
+  const yc = apply(Ry, c), rc = apply(R, c);
+  return { R, t: [0, 1, 2].map(i => at[i] + yc[i] - rc[i]) };
+}
 export function place(p, v) {
-  const R = rotation(p), c = p.pivot || [0, 0, 0], r = apply(R, [v[0] - c[0], v[1] - c[1], v[2] - c[2]]);
-  return [c[0] + r[0] + (p.x || 0), c[1] + r[1] + (p.y || 0), c[2] + r[2] + (p.z || 0)];
+  const { R, t } = placement(p), r = apply(R, v);
+  return [r[0] + t[0], r[1] + t[1], r[2] + t[2]];
 }
 export { rotation };
 
@@ -92,20 +98,103 @@ export function reading(pose, t) {
 // at rest on the desk
 export const REST = reading(() => ({}), 0);
 
-// A gesture as it plays: started at a clock time (ms), its pose and its reading at any later time, at rest after it.
+// a gesture on top of where the hand left the device (moved or turned on the desk)
+const compose = (a, b) => ({ rx: (a.rx || 0) + (b.rx || 0), rz: (a.rz || 0) + (b.rz || 0), ry: (a.ry || 0) + (b.ry || 0),
+  x: (a.x || 0) + (b.x || 0), z: (a.z || 0) + (b.z || 0), pivot: b.pivot || a.pivot });
+
+// A hand on the device, from the pointer. grab() says what it moves ('tilt': tilted and tipped, 'slide', 'turn'),
+// drag() where the pointer asks the device to be, release() lets go: tilted, it falls back on its base; slid or
+// turned, it stays where it was let go. The device follows as a hand moves it, a critically damped spring stepped a
+// millisecond at a time, so what the sensor reads is a hand's move: wiggled fast, the board reads a shake. Held, it
+// trembles a little, as in a hand (a still accelerometer is rest to the board, and a smooth turn would be learned away).
+const KEYS = ['rx', 'rz', 'ry', 'x', 'z'], FOLLOW = 20;    // rad/s: it catches up in about a fifth of a second
+const LIMIT = { rx: 25, rz: 30, x: 45, z: 32 };             // degrees, and mm on the Mac mini's top
+const zero = () => ({ rx: 0, rz: 0, ry: 0, x: 0, z: 0 });
+const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+
+// A gesture as it plays (a button), or the hand on the device: its pose and its reading at any clock time (ms).
 export class Hand {
-  constructor() { this.g = null; this.at = 0; }
-  start(name, now) { const g = GESTURES[name]; if (!g) return false; this.g = g; this.at = now; return true; }
+  constructor() {
+    this.g = null; this.at = 0;
+    this.p = zero(); this.v = zero(); this.target = zero(); this.t = -1; this.held = null; this.from = null; this.hist = [];
+    this.tk = 0;                                             // how much it trembles: comes in and dies away over 0.1 s
+  }
+  // a new board: nothing playing, the device home and let go
+  reset() { Object.assign(this, new Hand()); }
+  start(name, now) { const g = GESTURES[name]; if (!g || this.moving(now)) return false; this.g = g; this.at = now; return true; }
   busy(now) { return !!this.g && (now - this.at) / 1000 < this.g.seconds; }
-  pose(now) {
+  // a gesture playing, the hand holding it, or the device still catching up with where it was let go
+  moving(now) { this.follow(Math.round(now)); return this.busy(now) || !!this.held || !this.settled(); }
+  settled() { return this.tk < 1e-3 && KEYS.every(k => Math.abs(this.v[k]) < 1e-3 && Math.abs(this.target[k] - this.p[k]) < 1e-3); }
+
+  // ---------- the hand on the device ----------
+  grab(kind, now) { if (this.busy(now)) return false; this.follow(Math.round(now)); this.held = kind; this.from = { ...this.target }; return true; }
+  // dx, dy: how far the pointer moved since the grab, in px; mm: mm a px where the device is; right, toward: the
+  // desk's directions to the screen's right and toward you, as unit [x, z]
+  drag(dx, dy, now, mm = 0.15, right = [1, 0], toward = [0, 1]) {
+    if (!this.held) return;
+    this.follow(Math.round(now));
+    const T = this.target, F = this.from;
+    if (this.held === 'tilt') { T.rz = clamp(F.rz - dx * 0.25, LIMIT.rz); T.rx = clamp(F.rx + dy * 0.25, LIMIT.rx); }
+    else if (this.held === 'turn') T.ry = F.ry + dx * 0.5;
+    else {
+      T.x = clamp(F.x + (right[0] * dx + toward[0] * dy) * mm, LIMIT.x);
+      T.z = clamp(F.z + (right[1] * dx + toward[1] * dy) * mm, LIMIT.z);
+    }
+  }
+  release(now) {
+    this.follow(Math.round(now));
+    if (this.held === 'tilt') this.target.rx = this.target.rz = 0;
+    this.held = null;
+  }
+  // back where it started, on the Mac mini's middle, facing you (the shorter way round)
+  home(now) {
+    if (this.busy(now) || this.held) return;
+    this.follow(Math.round(now));
+    const turns = Math.round(this.p.ry / 360) * 360;
+    this.p.ry -= turns; this.target.ry -= turns;
+    for (const h of this.hist) h.pose.ry -= turns;
+    Object.assign(this.target, zero());
+  }
+  // the spring, a millisecond at a time up to ms, each pose kept a while (the sensor reads around a time)
+  follow(ms) {
+    if (this.t < 0 || ms - this.t > 2000 || ms < this.t - 600) { this.t = ms - 1; this.hist.length = 0; }   // started, or the clock jumped
+    if (!this.held && this.settled()) { this.t = Math.max(this.t, ms); this.hist.length = 0; return; }
+    const w2 = FOLLOW * FOLLOW, d = 2 * FOLLOW, h = 1 / HZ;
+    while (this.t < ms) {
+      this.t++;
+      for (const k of KEYS) { this.v[k] += (w2 * (this.target[k] - this.p[k]) - d * this.v[k]) * h; this.p[k] += this.v[k] * h; }
+      this.tk += ((this.held ? 1 : 0) - this.tk) * 0.01;
+      this.hist.push({ ms: this.t, pose: this.held_pose() });
+      if (this.hist.length > 600) this.hist.splice(0, this.hist.length - 600);
+    }
+  }
+  // its pose from the hand: tilted, it rests on the edge it tilts toward
+  held_pose() {
+    const { rx, rz, ry } = this.p, s = this.t / HZ, k = this.tk;
+    const x = this.p.x + k * tremble(s, Infinity), z = this.p.z + k * tremble(s + 0.37, Infinity);
+    return { rx, rz, ry, x, z, pivot: [rz > 0 ? -HALF_W : rz < 0 ? HALF_W : 0, 0, rx > 0 ? HALF_D : rx < 0 ? -HALF_D : 0] };
+  }
+  handAt(ms) {
+    this.follow(ms);
+    const H = this.hist;
+    if (!H.length || ms > H[H.length - 1].ms || this.settled() && !this.held) return this.held_pose();
+    if (ms <= H[0].ms) return H[0].pose;
+    return H[H.length - 1 - (H[H.length - 1].ms - ms)].pose;
+  }
+  gestureAt(ms) {
     if (!this.g) return {};
-    const t = (now - this.at) / 1000;
-    if (t >= this.g.seconds) { this.g = null; return {}; }
-    return t < 0 ? {} : this.g.pose(t);
+    const t = (ms - this.at) / 1000;
+    return t < 0 || t >= this.g.seconds ? {} : this.g.pose(t);
+  }
+
+  pose(now) {
+    const ms = Math.round(now), p = compose(this.handAt(ms), this.gestureAt(ms));
+    if (this.g && !this.busy(now)) this.g = null;
+    return p;
   }
   reading(now) {
-    if (!this.busy(now)) { this.g = null; return REST; }
-    const g = this.g, at = this.at;
-    return reading(t => (t < 0 || t >= g.seconds ? {} : g.pose(t)), (now - at) / 1000);
+    if (!this.moving(now)) { this.g = null; return REST; }
+    return reading(s => compose(this.handAt(Math.round(s * HZ)), this.gestureAt(s * HZ)), now / 1000);
   }
 }

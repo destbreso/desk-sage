@@ -492,6 +492,7 @@ function moved() {
   m.b.drawFrame = (src, idx) => m.drawn.push(idx >= 1 && idx <= 9 * BALANCE_STEPS ? idx - 1 : null);
   m.b.rollPicture = dx => m.rolled.push(dx);
   m.gesture = name => { assert.ok(hand.start(name, m.clock.t), name); };
+  m.hand = hand;
   m.run(9000, 4);                                              // out of the rain, and settled in idle
   m.said.length = 0; m.drawn.length = 0;
   return m;
@@ -572,6 +573,41 @@ describe('the cube moved (motion.h, fed by the demo\'s gestures)', () => {
     m.gesture('shake'); m.run(600, 4);
     m.b.sample(0.5); m.run(8, 4);
     assert.equal(m.b.state().taps, 0);
+  });
+
+  test('held by hand and tilted (Shift and drag), its body leans; let go, the cube falls back on its base', () => {
+    const m = moved();
+    assert.ok(m.hand.grab('tilt', m.clock.t));
+    for (let k = 1; k <= 8; k++) { m.hand.drag(-10 * k, 0, m.clock.t); m.run(16, 4); }   // to the left, 20 degrees
+    m.run(1500, 4);
+    assert.ok(m.b.mo.lean > 10, `it leans against the tilt (${m.b.mo.lean.toFixed(1)})`);
+    m.hand.release(m.clock.t); m.run(3000, 4);
+    assert.ok(Math.abs(m.b.mo.lean) < 2, 'upright again');
+    assert.ok(Math.abs(m.hand.pose(m.clock.t).rz) < 0.01, 'the cube is back on its base');
+    assert.equal(m.said.length, 2, `tilting it and its falling back are two moves (${m.said})`);
+  });
+
+  test('slid by hand (Alt and drag) it stays where it is let go; wiggled fast for over a second, a shake', () => {
+    const m = moved();
+    m.hand.grab('slide', m.clock.t);
+    for (let k = 1; k <= 10; k++) { m.hand.drag(-20 * k, 0, m.clock.t); m.run(16, 4); }
+    m.hand.release(m.clock.t); m.run(2000, 4);
+    assert.ok(Math.abs(m.hand.pose(m.clock.t).x + 30) < 0.5, `left where it was let go (${m.hand.pose(m.clock.t).x.toFixed(1)} mm)`);
+    m.said.length = 0;
+    m.hand.grab('slide', m.clock.t);
+    for (let i = 0; i < 24; i++) { m.hand.drag(i % 2 ? -80 : 80, 0, m.clock.t); m.run(64, 4); }      // side to side, about 8 Hz
+    m.hand.release(m.clock.t); m.run(1500, 4);
+    assert.ok(m.said.some(l => /^shake 1\.\d$/.test(l)), m.said.join(', '));
+  });
+
+  test('turned round by hand (Shift, Alt and drag), spun: the hand trembles, so the turn is not learned away', () => {
+    const m = moved();
+    m.hand.grab('turn', m.clock.t);
+    for (let k = 1; k <= 40; k++) { m.hand.drag(18 * k, 0, m.clock.t); m.run(50, 4); }                // 360 degrees in 2 s
+    m.hand.release(m.clock.t);
+    const seen = trace(m, 2000);
+    assert.ok(m.said.some(l => /^spun /.test(l)), m.said.join(', '));
+    assert.ok(seen.includes('tap_dizzy'), seen.join(' > '));
   });
 
   test('"g" says how it is moving', () => {

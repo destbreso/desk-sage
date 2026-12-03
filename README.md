@@ -23,7 +23,7 @@ The live demo is the board's emulator, served from this repository on GitHub Pag
 
 - Drag to turn the device. Scroll to zoom.
 - Click the glass. That's a tap, and Sage answers it.
-- Move it with the buttons above it. Tilt it, tip it, slide it, shake it or spin it, and Sage keeps its balance, rolls, gets dizzy or falls apart into glyphs, the way it does on my desk.
+- Move it with the buttons above it, or hold Shift or Alt and drag it. Tilt it, tip it, slide it, shake it or spin it, and Sage keeps its balance, rolls, gets dizzy or falls apart into glyphs, the way it does on my desk.
 - Type a command in the Serial box, like `e holo_tests`. The Commands button lists every one.
 - Switch to Simple to see the bare board from the front.
 
@@ -56,7 +56,7 @@ python3 -m http.server
 Then open http://127.0.0.1:8000/emulator/. That's the board in a web page, playing the same frames the real one will play. Here's what you can try:
 
 - Click the board. That's a tap.
-- Move it with the buttons above it: tilt it, slide it, shake it or spin it.
+- Move it with the buttons above it, or hold Shift or Alt and drag it.
 - Switch between Simple and Realistic at the top. Simple is the bare board seen from the front. Realistic is the whole device in 3D, and you can turn it with your mouse.
 - Type a command in the Serial box, like `e holo_tests` or `s working`. The Commands button lists every one, with an example.
 
@@ -124,12 +124,11 @@ The one on the right is the emulator in its Realistic mode. Sage plays in the pr
 - [x] All of it live in the browser, with nothing to install
 - [x] The board itself on my desk, drawing more than twice as fast, the same pixels
 - [x] Its body answering being moved: tilted, slid, shaken or spun
-- [x] The demo moves too: tilt it, shake it or spin it in your browser
+- [x] The demo moves too: tilt it, shake it or spin it in your browser, with the buttons or by hand
 - [ ] Its own voice, played on the Mac
 - [ ] More of my day as its senses: subagents, renders, permissions waiting on me, the site going live, me stepping away
 - [ ] Holograms that show the real numbers, like the time, my tests and its battery
 - [ ] A gallery page with every animation and what sets it off
-- [ ] Moving it by hand in the demo, not just with buttons
 - [ ] The prism measured on the board, and what's left of the hardware page's open questions
 
 The phases and the open questions are in [docs/ROADMAP.md](docs/ROADMAP.md). What's already done, and how it was checked, is in [docs/HISTORY.md](docs/HISTORY.md).

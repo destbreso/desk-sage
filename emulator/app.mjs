@@ -91,7 +91,7 @@ function boot(art, name) {
   clearTimeout(timer);
   bootAt = performance.now(); skew = 0; vnow = 0;
   board = new Board({ say: said, push: present, backlight, inflate: prepared, millis: () => Math.floor(clock()), micros: () => performance.now() * 1000 });
-  hand.g = null;
+  hand.reset();
   board.feel = ms => hand.reading(ms);                  // its motion sensor feels what the hand does, a sample a millisecond
   artName = name;
   if (!board.setup(art)) noDrawings();
@@ -194,7 +194,7 @@ function storeMode(m) { try { localStorage.setItem(MODE_KEY, m); } catch { /* a 
 function loadDevice() {
   if (!deviceLoading) {
     deviceLoading = import('./device.mjs')
-      .then(({ createDevice }) => createDevice($('device'), { source: lcd.canvas, onTap: tap, capture: CAPTURE, pose: () => hand.pose(clock()) }))
+      .then(({ createDevice }) => createDevice($('device'), { source: lcd.canvas, onTap: tap, capture: CAPTURE, pose: () => hand.pose(clock()), hand: byHand }))
       .then(d => { device = d; d.backlight(lastBacklight); $('device-note').hidden = true; if (mode === 'realistic') d.show(); return d; })
       .catch(e => {
         deviceLoading = null;
@@ -215,7 +215,7 @@ function setMode(m, remember = true) {
   else if (device) device.hide();
 }
 document.querySelectorAll('.modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-$('home').addEventListener('click', () => device && device.home());
+$('home').addEventListener('click', () => { if (device) device.home(); hand.home(clock()); moving(); });
 
 // ---- input ----
 function tap() { board.sample(CLICK_JOLT); }
@@ -223,26 +223,43 @@ function tap() { board.sample(CLICK_JOLT); }
 const hand = new Hand(), gestureButtons = [];
 function gesture(name) {
   const now = Math.floor(clock());
-  if (!board || hand.busy(now) || !hand.start(name, now)) return false;
+  if (!board || !hand.start(name, now)) return false;
   log(`you ${GESTURES[name].did}`, 'note');
   moving();
   return true;
 }
 function moving() {
-  const now = clock(), busy = hand.busy(now), p = hand.pose(now), c = p.pivot;
+  const now = clock(), busy = hand.moving(now), p = hand.pose(now), c = p.pivot;
   for (const b of gestureButtons) b.disabled = busy;
   const f = $('front');
   f.style.transformOrigin = !c ? '' : `${c[0] < 0 ? 'left' : c[0] > 0 ? 'right' : 'center'} ${c[0] || c[2] ? 'bottom' : 'center'}`;
-  f.style.transform = busy ? `perspective(900px) translateX(${(p.x || 0) * 3}px) rotateY(${-(p.ry || 0)}deg) rotateX(${-(p.rx || 0)}deg) rotate(${-(p.rz || 0)}deg)` : '';
-  if (busy && !CAPTURE) requestAnimationFrame(moving);
+  const still = !busy && !p.x && !p.ry;
+  f.style.transform = still ? '' : `perspective(900px) translateX(${(p.x || 0) * 3}px) rotateY(${-(p.ry || 0)}deg) rotateX(${-(p.rx || 0)}deg) rotate(${-(p.rz || 0)}deg)`;
+  if (busy && !CAPTURE && !movingRaf) movingRaf = requestAnimationFrame(() => { movingRaf = 0; moving(); });
 }
+let movingRaf = 0;
+// the hand on the device, for the 3D view and for Simple: Shift and drag tilts it, Alt and drag slides it, both turn it
+const byHand = {
+  grab: kind => { const ok = !!board && hand.grab(kind, clock()); if (ok) moving(); return ok; },
+  drag: (dx, dy, mm, right, toward) => { hand.drag(dx, dy, clock(), mm, right, toward); moving(); },
+  release: () => { hand.release(clock()); moving(); },
+};
+let frontHeld = null;
+$('front').addEventListener('pointermove', e => { if (frontHeld && e.pointerId === frontHeld.id) byHand.drag(e.clientX - frontHeld.x, e.clientY - frontHeld.y, 0.15); });
+for (const ev of ['pointerup', 'pointercancel'])
+  $('front').addEventListener(ev, e => { if (frontHeld && e.pointerId === frontHeld.id) { frontHeld = null; byHand.release(); } });
 for (const [name, g] of Object.entries(GESTURES)) {
   const b = Object.assign(document.createElement('button'), { type: 'button', textContent: g.label });
   b.addEventListener('click', () => gesture(name));
   gestureButtons.push(b);
   $('gestures').append(b);
 }
-$('front').addEventListener('pointerdown', e => { if (e.button === 0) tap(); });
+$('front').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const kind = e.shiftKey && e.altKey ? 'turn' : e.shiftKey ? 'tilt' : e.altKey ? 'slide' : null;
+  if (kind) { if (byHand.grab(kind)) { frontHeld = { x: e.clientX, y: e.clientY, id: e.pointerId }; $('front').setPointerCapture(e.pointerId); } return; }
+  tap();
+});
 for (const id of ['front', 'device'])
   $(id).addEventListener('keydown', e => { if (e.target === $(id) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) tap(); } });
 const completion = attach({ input: $('line'), list: $('suggest'), board: () => board });
@@ -316,7 +333,7 @@ window.__emu = {
   get board() { return board; },
   get realistic() { return device; },
   state: () => board ? { ...board.state(), linked, page, view: mode, link: linkState(board.state()).short, standIn: !!standIn, hasBridge } : null,
-  tap, setMode, ready: () => loadDevice(), gesture,
+  tap, setMode, ready: () => loadDevice(), gesture, hand,
   send(line) { board.receive(line + '\n'); },
   advance(ms) { for (const end = vnow + ms; vnow < end;) { vnow += 2; board.loop(); } },     // ?capture: the board's loop, 2 ms a pass
   still: v => device.still(v),

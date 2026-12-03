@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rotation } from './gestures.mjs';
+import { placement } from './gestures.mjs';
 
 const TAP_SLOP = 6, TAP_MS = 600;           // a press that moves less and lifts sooner is a tap, not a turn
 const HOME = { az: 22, el: 23, D: 215 };    // from above, as it sits below your eyes: the cube square to you, Sage whole in it,
@@ -20,8 +20,9 @@ function loadScript(src) {                  // model.js is a classic script, so 
   });
 }
 
-// pose: where a hand has the device now (emulator/gestures.mjs), or nothing for at rest on the desk
-export async function createDevice(host, { source, onTap, capture = false, pose = null }) {
+// pose: where a hand has the device now (emulator/gestures.mjs), or nothing for at rest on the desk; hand: grab(kind),
+// drag(dx, dy, mm, right, toward) and release(), for moving it by hand (Shift tilts it, Alt slides it, both turn it)
+export async function createDevice(host, { source, onTap, capture = false, pose = null, hand = null }) {
   const NS = window.DeskSageHardware;
   if (!NS || !NS.buildModel) await loadScript(new URL('../hardware/model.js', import.meta.url).href);
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: capture });
@@ -123,8 +124,35 @@ export async function createDevice(host, { source, onTap, capture = false, pose 
     ray.setFromCamera(ndc, camera);
     return ray.intersectObjects(meshes, false).some(h => h.object.visible);
   }
-  let down = null, hoverAt = null;
-  canvas.addEventListener('pointerdown', e => { if (e.button === 0) down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  let down = null, hoverAt = null, held = null;
+  // a hand on it: Shift and drag tilts it (it falls back when let go), Alt and drag slides it, both turn it
+  const kindOf = e => e.shiftKey && e.altKey ? 'turn' : e.shiftKey ? 'tilt' : e.altKey ? 'slide' : null;
+  canvas.addEventListener('pointerdown', e => {
+    const kind = e.button === 0 && hand ? kindOf(e) : null;
+    if (kind && hand.grab(kind)) {
+      held = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+    if (e.button === 0) down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  }, true);
+  canvas.addEventListener('pointermove', e => {
+    if (!held || e.pointerId !== held.id) return;
+    const D = camera.position.distanceTo(controls.target), mm = 2 * D * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / canvas.clientHeight;
+    const f = new THREE.Vector3().subVectors(controls.target, camera.position).setY(0).normalize();
+    hand.drag(e.clientX - held.x, e.clientY - held.y, mm, [-f.z, f.x], [-f.x, -f.z]);
+  });
+  const letGo = e => {
+    if (!held || e.pointerId !== held.id) return;
+    held = null;
+    hand.release();
+    controls.enabled = true;
+    canvas.style.cursor = '';
+  };
+  canvas.addEventListener('pointerup', letGo);
+  canvas.addEventListener('pointercancel', letGo);
   canvas.addEventListener('pointerup', e => {
     const d = down;
     down = null;
@@ -145,8 +173,7 @@ export async function createDevice(host, { source, onTap, capture = false, pose 
   resize();
 
   function hold() {
-    const p = pose ? pose() : {}, R = rotation(p), c = p.pivot || [0, 0, 0], at = [p.x || 0, p.y || 0, p.z || 0];
-    const t = [0, 1, 2].map(i => c[i] - (R[i][0] * c[0] + R[i][1] * c[1] + R[i][2] * c[2]) + at[i]);
+    const p = pose ? pose() : {}, { R, t } = placement(p), at = [p.x || 0, p.y || 0, p.z || 0];
     rig.matrix.set(R[0][0], R[0][1], R[0][2], t[0], R[1][0], R[1][1], R[1][2], t[1], R[2][0], R[2][1], R[2][2], t[2], 0, 0, 0, 1);
     rig.updateMatrixWorld(true);
     shadow.position.set(at[0], 0.05, at[2]);
