@@ -65,13 +65,34 @@ print("Node:", cfg["node"] if cfg.get("node") else 'none on this PATH: the bridg
 PY
 echo "No sounds: Sage's voice is not made yet, so the bridge is silent."
 
+# A small app wraps the bridge, so macOS lists the login item as "Desk Sage" instead of "python"
+APP="$RT/Desk Sage.app"
+mkdir -p "$APP/Contents/MacOS"
+cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Desk Sage</string>
+  <key>CFBundleDisplayName</key><string>Desk Sage</string>
+  <key>CFBundleIdentifier</key><string>$LABEL</string>
+  <key>CFBundleExecutable</key><string>desk-sage</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+EOF
+printf '#!/bin/bash\nexec "%s/venv/bin/python" -u "%s/bridge.py"\n' "$RT" "$RT" > "$APP/Contents/MacOS/desk-sage"
+chmod +x "$APP/Contents/MacOS/desk-sage"
+codesign --force --sign - "$APP" 2>/dev/null || true   # ad hoc: a stable identity for the login item
+
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>$LABEL</string></array>
   <key>ProgramArguments</key><array>
-    <string>$RT/venv/bin/python</string><string>-u</string><string>$RT/bridge.py</string>
+    <string>$APP/Contents/MacOS/desk-sage</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

@@ -21,6 +21,8 @@
 //   c <RRGGBB>        body colour (fades over ~1 s); default Tangerine FF7A45
 //   i                 motion sensor stats: peak jolt in the last few seconds, taps seen, threshold
 //   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
+//   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
+//                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
 //   ?                 report state
@@ -597,6 +599,7 @@ static void drawOverlay(uint32_t now) {
 
 // ---------- serial ----------
 static float slowestDraw = 0;         // the longest any frame took to draw since the last report, in ms
+static bool frameLog = false;          // "D 1": report every frame's draw time
 static void reply() {
   say("ok mode=%s target=%s playing=%s(%s) fps=%.1f frames=%u seqs=%u draw_ms=%.0f",
     demo ? "demo" : offline ? "offline" : "direct", A.moodName[target].c_str(), A.name[curSeq].c_str(),
@@ -657,6 +660,7 @@ static void handleLine(String ln, bool fromNet = false) {
     return;
   }
   if (cmd == 'X') { tapPending = true; return; }     // pretend the glass was tapped (for testing)
+  if (cmd == 'D') { frameLog = arg.toInt() != 0; say("ok framelog=%d", frameLog ? 1 : 0); return; }
   if (cmd == '?') return reply();
   say("err unknown command");
 }
@@ -968,7 +972,9 @@ void loop() {
     uint32_t began = micros();
     drawFrame(A.src[curSeq], idx);
     drawAntenna(ant);
-    slowestDraw = max(slowestDraw, (micros() - began) / 1000.f);
+    uint32_t took = micros() - began;
+    slowestDraw = max(slowestDraw, took / 1000.f);
+    if (frameLog) Serial.printf("fd %s %u %lu\n", A.name[curSeq].c_str(), (unsigned)idx, (unsigned long)took);
     if (ov) drawOverlay(now);
     fb.pushSprite(0, 0);
     lastFrame = frame; lastAntenna = ant;
