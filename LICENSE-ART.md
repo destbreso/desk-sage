@@ -6,6 +6,10 @@ Sage is the robot companion of destbreso.com, and it is not open source.
 
 No license is granted to copy, modify, redistribute or use Sage, or any of that art, in whole or in part, in another project, product or character, for money or not, without written permission. Being able to read these files is not permission to use them.
 
+This repository is public on GitHub, so GitHub's Terms of Service (section D.5, "License Grant to Other Users") let any GitHub user view it and fork it on GitHub. That is all they allow. A fork carries this notice with it, and it gives no right to use Sage anywhere outside GitHub: not to flash it onto a device, not to build on it, not to show it elsewhere.
+
+To ask for permission, write through [destbreso.com/contact](https://destbreso.com/contact).
+
 That covers:
 
 - everything in `design/`, where Sage is drawn as code;
