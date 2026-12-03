@@ -18,7 +18,9 @@ if [ -f "$BRIDGE" ]; then
   trap 'launchctl bootstrap "gui/$(id -u)" "$BRIDGE" 2>/dev/null || true' EXIT
   sleep 1
 fi
-cd "$ROOT/firmware" && pio run
+# PlatformIO from the PATH, else the one in tools/.venv
+PIO="${PIO:-$(command -v pio || echo "$VENV/bin/pio")}"
+cd "$ROOT/firmware" && "$PIO" run
 B="$ROOT/firmware/.pio/build/buddy"
 BOOT_APP0="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
 ART_ADDR=0x410000                      # the "sage" partition in firmware/partitions_sage.csv

@@ -20,7 +20,7 @@
 //                     and finished-but-not-looked-at (drawn over the animation)
 //   c <RRGGBB>        body colour (fades over ~1 s); default Tangerine FF7A45
 //   i                 motion sensor stats: peak jolt in the last few seconds, taps seen, threshold
-//   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.35)
+//   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
 //   ?                 report state
@@ -405,12 +405,12 @@ static void backlight(uint32_t now) {
 }
 
 // ---------- motion sensor (QMI8658 on I2C SDA 47 / SCL 48): tapping the glass ----------
-// Sampled ~400x a second on core 0 so short taps aren't missed while core 1 is drawing.
+// Sampled about 1000 times a second on core 0 so short taps aren't missed while core 1 is drawing.
 // A tap is a sharp jolt: the acceleration jumps away from its slow-moving average.
 constexpr int IMU_SDA = 47, IMU_SCL = 48;
 static uint8_t imuAddr = 0;
 static volatile bool tapPending = false;
-static volatile float tapThreshold = 0.35f, peakJolt = 0;
+static volatile float tapThreshold = 0.15f, peakJolt = 0;   // a light tap on the glass, measured on the board
 static volatile uint32_t tapCount = 0;
 static bool imuWrite(uint8_t reg, uint8_t v) { Wire.beginTransmission(imuAddr); Wire.write(reg); Wire.write(v); return Wire.endTransmission() == 0; }
 static bool imuRead(uint8_t reg, uint8_t* buf, int n) {
@@ -426,7 +426,7 @@ static bool imuInit() {
     if (imuRead(0x00, &who, 1) && who == 0x05) {
       imuWrite(0x60, 0xB0); delay(20);            // soft reset
       imuWrite(0x02, 0x40);                       // CTRL1: register auto-increment, little endian
-      imuWrite(0x03, 0x15);                       // CTRL2: accel +-4 g, 250 Hz
+      imuWrite(0x03, 0x13);                       // CTRL2: accel +-4 g, 1000 Hz: a light tap lasts a few ms
       imuWrite(0x08, 0x01);                       // CTRL7: accelerometer on
       return true;
     }
@@ -440,12 +440,12 @@ static void imuTask(void*) {
     if (imuRead(0x35, b, 6)) {
       float x = int16_t(b[0] | b[1] << 8) / 8192.f, y = int16_t(b[2] | b[3] << 8) / 8192.f, z = int16_t(b[4] | b[5] << 8) / 8192.f;
       float mag = sqrtf(x * x + y * y + z * z), jolt = fabsf(mag - avg);
-      avg += (mag - avg) * 0.02f;
+      avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
       if (jolt > tapThreshold && now - lastTap > 600) { lastTap = now; tapCount++; tapPending = true; }
     }
-    vTaskDelay(pdMS_TO_TICKS(2));
+    vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
