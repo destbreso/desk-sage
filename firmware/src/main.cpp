@@ -20,6 +20,8 @@
 //                     and finished-but-not-looked-at (drawn over the animation)
 //   c <RRGGBB>        body colour (fades over ~1 s); default Tangerine FF7A45
 //   i                 motion sensor stats: peak jolt in the last few seconds, taps seen, threshold
+//   g                 motion: which way is up in the sensor's axes (a unit vector), the acceleration beyond it
+//                     (the move, in g) and how fast it turns (degrees a second)
 //   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
@@ -547,21 +549,44 @@ static bool imuInit() {
       if (imuRead(0x00, &who, 1) && who == 0x05) {
         imuWrite(0x60, 0xB0); delay(20);          // soft reset
         imuWrite(0x02, 0x40);                     // CTRL1: register auto-increment, little endian
-        imuWrite(0x03, 0x13);                     // CTRL2: accel +-4 g, 1000 Hz: a light tap lasts a few ms
-        imuWrite(0x08, 0x01);                     // CTRL7: accelerometer on
+        imuWrite(0x03, 0x13);                     // CTRL2: accel +-4 g, about 1000 Hz: a light tap lasts a few ms
+        imuWrite(0x04, 0x63);                     // CTRL3: gyroscope +-1024 dps, about 900 Hz: a shake turns fast
+        imuWrite(0x08, 0x03);                     // CTRL7: accelerometer and gyroscope on
         return true;
       }
     }
   }
   imuAddr = 0; return false;
 }
+// Which way is up, in the sensor's axes (at rest the accelerometer reads 1 g upward): carried through a move by the
+// gyroscope and drawn toward what the accelerometer reads when that is about 1 g (a complementary filter), so a tilt
+// reads steady while the cube moves.
+// lin is the rest of the acceleration (the move itself), in g; spin how fast it turns, in degrees a second.
+static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static void imuTask(void*) {
-  float avg = 1.f; uint32_t lastTap = 0, peakAt = 0;
+  float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
+  float dx = 0, dy = 0, dz = 1, bx = 0, by = 0, bz = 0;          // up, and the gyroscope's bias at rest
+  bool first = true;
   for (;;) {
-    uint8_t b[6];
-    if (imuRead(0x35, b, 6)) {
+    uint8_t b[12];
+    if (imuRead(0x35, b, 12)) {
       float x = int16_t(b[0] | b[1] << 8) / 8192.f, y = int16_t(b[2] | b[3] << 8) / 8192.f, z = int16_t(b[4] | b[5] << 8) / 8192.f;
+      float gx = int16_t(b[6] | b[7] << 8) / 32.f, gy = int16_t(b[8] | b[9] << 8) / 32.f, gz = int16_t(b[10] | b[11] << 8) / 32.f;
       float mag = sqrtf(x * x + y * y + z * z), jolt = fabsf(mag - avg);
+      uint32_t t = micros(); float dt = (t - lastT) * 1e-6f; lastT = t; if (dt > 0.05f) dt = 0.05f;
+      if (mag > 0.2f) {
+        if (first) { dx = x / mag; dy = y / mag; dz = z / mag; first = false; }
+        float still = fabsf(mag - 1) < 0.03f && fabsf(gx - bx) + fabsf(gy - by) + fabsf(gz - bz) < 6;
+        if (still) { bx += (gx - bx) * 0.002f; by += (gy - by) * 0.002f; bz += (gz - bz) * 0.002f; }
+        const float rad = 0.0174533f;
+        float wx = (gx - bx) * rad, wy = (gy - by) * rad, wz = (gz - bz) * rad;
+        float nx = dx - (wy * dz - wz * dy) * dt, ny = dy - (wz * dx - wx * dz) * dt, nz = dz - (wx * dy - wy * dx) * dt;
+        float trust = fabsf(mag - 1) < 0.1f ? 0.02f : 0.002f;    // at about 1000 samples a second: 50 ms, or 0.5 s mid-move
+        nx += (x / mag - nx) * trust; ny += (y / mag - ny) * trust; nz += (z / mag - nz) * trust;
+        float n = sqrtf(nx * nx + ny * ny + nz * nz); dx = nx / n; dy = ny / n; dz = nz / n;
+        upX = dx; upY = dy; upZ = dz; linX = x - dx; linY = y - dy; linZ = z - dz;
+        spin = sqrtf(wx * wx + wy * wy + wz * wz) / rad;
+      }
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
@@ -769,6 +794,7 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok overlay working=%d waiting=%d unseen=%d", ovWorking, ovWaiting, ovUnseen);
     return;
   }
+  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
   if (cmd == 'i') { say("ok imu=%s peak=%.2fg taps=%lu threshold=%.2fg", imuAddr ? "on" : "missing", (float)peakJolt, (unsigned long)tapCount, (float)tapThreshold); return; }
   if (cmd == 'T') { float t = arg.toFloat(); if (t > 0.05f && t < 4) tapThreshold = t; say("ok threshold=%.2fg", (float)tapThreshold); return; }
   if (cmd == 'c') {

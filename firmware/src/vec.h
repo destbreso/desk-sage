@@ -34,12 +34,15 @@ struct State {
   uint8_t alpha = 255, nDash = 0;
   int8_t clip = -1;
   bool ownClip = false;                // the clip mask was made since the last save, so it can be cut into in place
+  bool own = true;                     // the frame's own transform is still the identity (only the canvas's base applies)
 };
 
 struct Canvas {
   uint16_t* fb = nullptr;              // W*H pixels, RGB565 in native byte order
   int band = H;                        // rows of coverage acc holds; a taller shape is added up a band at a time
   int rowLo = 0, rowHi = H;            // the rows it draws, and the only rows of a clip mask it writes or reads
+  float base[6] = {1, 0, 0, 1, 0, 0};  // a transform under every frame's own (a, b, c, d, e, f as in State): the board
+                                       // leans Sage by it; the background stays square to the screen
   float* acc = nullptr;                // STRIDE*(band+1) cells of signed coverage, kept zeroed between shapes
   Edge* edges = nullptr;               // MAX_EDGES
   uint32_t* marks = nullptr;           // MARK_WORDS per row of acc: the cells something was added to, zeroed between shapes
@@ -51,8 +54,11 @@ struct Canvas {
   int16_t anchorX = 0, anchorY = 0, anchorR = 0;   // these, in 1/16 px of the screen (not through the transform)
 
   // ---- one frame ----
+  bool leaning() const { return base[0] != 1 || base[1] != 0 || base[2] != 0 || base[3] != 1 || base[4] != 0 || base[5] != 0; }
   void play(const uint8_t* p, uint32_t len) {
     st = State(); sp = 0; clipTop = 0; overflow = false; anchored = false; beginPath();
+    bool lean = leaning();
+    if (lean) { st.a = base[0]; st.b = base[1]; st.c = base[2]; st.d = base[3]; st.e = base[4]; st.f = base[5]; }
     const uint8_t* end = p + len;
     auto s16 = [&]() { int16_t v = int16_t(p[0] | (p[1] << 8)); p += 2; return v; };
     auto u16 = [&]() { uint16_t v = uint16_t(p[0] | (p[1] << 8)); p += 2; return v; };
@@ -75,11 +81,18 @@ struct Canvas {
         case 13: clip(); break;
         case 14: if (sp < MAX_STATES) { stack[sp++] = st; st.ownClip = false; } else overflow = true; break;
         case 15: if (sp > 0) { st = stack[--sp]; clipTop = st.clip + 1; } break;
-        case 16: { float x = px(), y = px(); st.e += st.a * x + st.c * y; st.f += st.b * x + st.d * y; break; }
+        case 16: { float x = px(), y = px(); st.e += st.a * x + st.c * y; st.f += st.b * x + st.d * y; st.own = false; break; }
         case 17: { float t = ang(), cs = cosf(t), sn = sinf(t), a = st.a, b = st.b;
-                   st.a = a * cs + st.c * sn; st.b = b * cs + st.d * sn; st.c = st.c * cs - a * sn; st.d = st.d * cs - b * sn; break; }
-        case 18: { float sx = s16() / 256.f, sy = s16() / 256.f; st.a *= sx; st.b *= sx; st.c *= sy; st.d *= sy; break; }
-        case 19: { st.a = s16() / 256.f; st.b = s16() / 256.f; st.c = s16() / 256.f; st.d = s16() / 256.f; st.e = px(); st.f = px(); break; }
+                   st.a = a * cs + st.c * sn; st.b = b * cs + st.d * sn; st.c = st.c * cs - a * sn; st.d = st.d * cs - b * sn; st.own = false; break; }
+        case 18: { float sx = s16() / 256.f, sy = s16() / 256.f; st.a *= sx; st.b *= sx; st.c *= sy; st.d *= sy; st.own = false; break; }
+        case 19: { st.a = s16() / 256.f; st.b = s16() / 256.f; st.c = s16() / 256.f; st.d = s16() / 256.f; st.e = px(); st.f = px(); st.own = false;
+                   if (lean) {                         // the frame's transform, under the base
+                     float a = st.a, b = st.b, c = st.c, d = st.d, e = st.e, f = st.f;
+                     st.a = base[0] * a + base[2] * b; st.b = base[1] * a + base[3] * b;
+                     st.c = base[0] * c + base[2] * d; st.d = base[1] * c + base[3] * d;
+                     st.e = base[0] * e + base[2] * f + base[4]; st.f = base[1] * e + base[3] * f + base[5];
+                   }
+                   break; }
         case 20: memcpy(st.fill, p, 4); p += 4; if (recolour) recolour(st.fill); break;
         case 21: memcpy(st.stroke, p, 4); p += 4; if (recolour) recolour(st.stroke); break;
         case 22: st.lineWidth = u16() / 16.f; break;
@@ -89,7 +102,14 @@ struct Canvas {
         case 26: st.dashOff = px(); break;
         case 27: clip(true); break;
         case 28: if (end - p < 6) { overflow = true; return; }      // a mark, not a drawing: the board draws over it (antenna.h)
-                 anchorX = s16(); anchorY = s16(); anchorR = s16(); anchored = true; break;
+                 anchorX = s16(); anchorY = s16(); anchorR = s16(); anchored = true;
+                 if (lean) {                           // where the ball is once leaned
+                   float x = anchorX / 16.f, y = anchorY / 16.f;
+                   anchorX = int16_t(lroundf((base[0] * x + base[2] * y + base[4]) * 16));
+                   anchorY = int16_t(lroundf((base[1] * x + base[3] * y + base[5]) * 16));
+                   anchorR = int16_t(lroundf(anchorR * sqrtf(fabsf(base[0] * base[3] - base[1] * base[2]))));
+                 }
+                 break;
         default: overflow = true; return;                 // unknown instruction: stop rather than misread the rest
       }
     }
@@ -392,7 +412,8 @@ struct Canvas {
   void fill() { auto gen = [this] { outline(); }; trace(gen); paint(gen, st.fill, nullptr, nullptr, false, clipBox()); }
   void fillRect(float x, float y, float w, float h) {
     Pt a = tx(x, y), b = tx(x + w, y), c = tx(x + w, y + h), d = tx(x, y + h);
-    if (st.clip < 0 && st.alpha == 255 && st.fill[3] == 255 && st.b == 0 && st.c == 0 && a.x <= 0 && a.y <= 0 && c.x >= W && c.y >= H) {
+    bool square = leaning() ? st.own && x <= 0 && y <= 0 && x + w >= W && y + h >= H : st.b == 0 && st.c == 0 && a.x <= 0 && a.y <= 0 && c.x >= W && c.y >= H;
+    if (st.clip < 0 && st.alpha == 255 && st.fill[3] == 255 && square) {
       uint16_t v = 0; blend(&v, st.fill, 255); for (int i = rowLo * W; i < rowHi * W; i++) fb[i] = v;      // the background wipe
       return;
     }
