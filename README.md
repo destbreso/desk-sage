@@ -7,7 +7,7 @@ It lives in a small glass prism display. On the prism, black turns into glass, s
 Here's what you'll find in this repository:
 
 - **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage is mine and isn't open source (see [LICENSE-ART.md](LICENSE-ART.md)).
-- **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels a tap through its motion sensor, and it can get new animations over Wi-Fi without being flashed again.
+- **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels being tapped, tilted, slid, shaken and spun through its motion sensor, and Sage's body answers. It can get new animations over Wi-Fi without being flashed again.
 - **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code and to what the terminal runs, and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
 - **The emulator** (`emulator/`) is a web page that plays the frames exactly like the board does. It plugs into the bridge as if it were the board, so I can build and try everything before the hardware is on my desk.
 - **How a moment reaches the glass** ([docs/figures/flow.html](docs/figures/flow.html)) is an interactive figure. It simulates a quarter of an hour of my work, from a Claude Code hook all the way to the board.
@@ -110,6 +110,22 @@ The one on the left comes from [hardware/index.html](hardware/index.html). Open 
 
 The one on the right is the emulator in its Realistic mode. Sage plays in the prism exactly as the board will draw it, and you can turn it and tap it ([how to run it](emulator/README.md)).
 
+## Where it came from, and where I took it
+
+Sage started from Joe Bentham's desk-buddy and Chris Simpkins's fork of it. I kept their engine, and I'm grateful for it (see [Credits](#credits)). Then I took it a long way further. Here's what's new.
+
+- **It feels being moved, not just tapped.** Joe's and Chris's boards read only the accelerometer, 250 times a second, and all they look for is a tap. Mine reads the gyroscope too, about a thousand times a second. It knows which way is up even while you move it. So it can tell a tilt, a slide, a shake, a spin and a nudge apart.
+- **Its body answers.** Tilt it and Sage keeps its balance on its treads. Slide it and stop it, and Sage rolls on, nearly off the screen, then brakes and comes back. Shake it and it gets dizzy. Shake it for three seconds and it falls apart into glyphs, then pulls itself together. Spin it on the desk and its body stays behind, its eyes on you, and then it's dizzy. If it's asleep, any of that wakes it up, and the harder you move it, the crosser it wakes.
+- **It draws more than twice as fast.** I reworked how the board fills its shapes. On the board, the median frame went from 131 ms to 53, and every pixel came out the same. It draws on both cores too. And it keeps the last 44 frames it drew, so after their first round its loops play at the full 24 frames a second.
+- **A lot more fits.** Sage's moments made of glyphs were stored as pixels, up to 39 KB a frame. Now they're stored as the glyphs themselves, about 2 KB a frame. And every frame is compressed. The board unpacks them with the inflater that's already in its chip. The first time I baked all of Sage this way it took 3.6 MB. Uncompressed it would have been about 17 MB, which doesn't fit on the board.
+- **It has a mind of its own.** What Sage does is chosen by a separate mind with its own table of reactions. It never repeats itself, it takes a rest between acts, and it has the same patience as on my site. It takes a tap differently depending on the moment. It might answer a knock, dance to your beat or hold a grudge if you overdo it. The mind only hears what kind of thing happened, never what I typed.
+- **The firmware doesn't know which character it plays.** The originals name Lump's gags in the firmware. Mine picks from whatever taps and fidgets the art holds.
+- **Its antenna tells you if it can hear my Mac.** When it can't, its antenna goes dark and sends out a faint ring now and then. When my Mac is back, a bright ring shows it found it.
+- **You can trust the emulator.** The board runs in a web page, ported line for line. Every frame it draws is checked against the firmware's own code built on my Mac, and so is every sample of its motion. The real firmware also runs in a simulated ESP32-S3. You can [try it live](#try-it-live), shake it included.
+- **The hardware, taken apart in 3D.** Every part is drawn at its real size, and the stand is measured on photos of my own device.
+
+Some of what they built I left behind on purpose. Lump's sounds, its clips, the menu-bar companion and the Slack reactions were all made for Lump, so they're not here. For now Sage is silent. Its own voice is on the roadmap.
+
 ## Roadmap
 
 - [x] Start from Joe Bentham's desk-buddy and Chris Simpkins's fork, keeping their engine and none of their character's art
@@ -122,11 +138,15 @@ The one on the right is the emulator in its Realistic mode. Sage plays in the pr
 - [x] The real firmware running in a simulated ESP32-S3, so it's tested before the board arrives
 - [x] The emulator showing the whole device in 3D, with Sage alive in its prism, and a switch to cut the bridge and bring it back
 - [x] All of it live in the browser, with nothing to install
+- [x] The board itself on my desk, drawing more than twice as fast, the same pixels
+- [x] Its body answering being moved: tilted, slid, shaken or spun
+- [x] The demo moves too: tilt it, shake it or spin it in your browser
 - [ ] Its own voice, played on the Mac
 - [ ] More of my day as its senses: subagents, renders, permissions waiting on me, the site going live, me stepping away
 - [ ] Holograms that show the real numbers, like the time, my tests and its battery
 - [ ] A gallery page with every animation and what sets it off
-- [ ] The board itself, flashed and measured, sitting on my desk
+- [ ] Moving it by hand in the demo, not just with buttons
+- [ ] The prism measured on the board, and what's left of the hardware page's open questions
 
 The phases and the open questions are in [docs/ROADMAP.md](docs/ROADMAP.md). What's already done, and how it was checked, is in [docs/HISTORY.md](docs/HISTORY.md).
 
