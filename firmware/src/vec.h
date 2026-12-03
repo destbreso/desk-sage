@@ -7,7 +7,8 @@
 // A shape's edges are gathered first and then added up a band of rows at a time (Canvas::band), so the coverage
 // buffer fits in fast memory; each edge carries on from the row it reached, so every cell gets the same sums, in
 // the same order, as with a buffer the size of the picture. A shape with more edges than are kept has them made
-// again for every band, which is slower and draws the same.
+// again for every band, which is slower and draws the same. A canvas can be given only some of the rows (rowLo to
+// rowHi), so two canvases on two cores draw one picture between them, sharing its pixels and clip masks by rows.
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -26,7 +27,6 @@ struct Sub { uint16_t start, n; bool closed; };
 struct Edge { float x, dxdy, y0, y1; uint8_t row, end; int8_t dir; };   // row: the next one to add; end: past its last
 struct Box { int x0, x1, y0, y1; };                  // pixels, inclusive
 struct Turn { uint32_t a0, sweep; int n; float c[97], s[97]; };   // an arc's cosines and sines, by its start and sweep's bits
-constexpr Box ALL = {0, W - 1, 0, H - 1};
 struct State {
   float a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;     // x' = a*x + c*y + e,  y' = b*x + d*y + f
   uint8_t fill[4] = {0, 0, 0, 255}, stroke[4] = {0, 0, 0, 255};
@@ -39,6 +39,7 @@ struct State {
 struct Canvas {
   uint16_t* fb = nullptr;              // W*H pixels, RGB565 in native byte order
   int band = H;                        // rows of coverage acc holds; a taller shape is added up a band at a time
+  int rowLo = 0, rowHi = H;            // the rows it draws, and the only rows of a clip mask it writes or reads
   float* acc = nullptr;                // STRIDE*(band+1) cells of signed coverage, kept zeroed between shapes
   Edge* edges = nullptr;               // MAX_EDGES
   uint32_t* marks = nullptr;           // MARK_WORDS per row of acc: the cells something was added to, zeroed between shapes
@@ -106,6 +107,8 @@ struct Canvas {
   int minX, maxX, minY, maxY, nextTurn = 0;
   float exMin, exMax;                  // how far the path's edges reach across
   Box boxes[MAX_CLIPS];                // where each clip mask can be other than 0: it is never read outside it
+  float cs[4][25], sn[4][25]; bool made[4] = {};       // a disc's corners, by its size
+  Pt tmp[MAX_PTS], piece[MAX_PTS + 4];                // a stroke's points, and a dash's
 
   Pt tx(float x, float y) const { return {st.a * x + st.c * y + st.e, st.b * x + st.d * y + st.f}; }
   float scale() const { return sqrtf(fabsf(st.a * st.d - st.b * st.c)); }
@@ -225,7 +228,8 @@ struct Canvas {
     return {x0 < 0 ? 0 : x0, x1 > W - 1 ? W - 1 : x1, minY, maxY};
   }
   static Box meet(Box a, Box b) { return {a.x0 > b.x0 ? a.x0 : b.x0, a.x1 < b.x1 ? a.x1 : b.x1, a.y0 > b.y0 ? a.y0 : b.y0, a.y1 < b.y1 ? a.y1 : b.y1}; }
-  Box clipBox() const { return st.clip >= 0 ? boxes[st.clip] : ALL; }
+  Box rowsBox() const { return {0, W - 1, rowLo, rowHi - 1}; }
+  Box clipBox() const { return st.clip >= 0 ? boxes[st.clip] : rowsBox(); }
   // Adds an edge's rows from where it stopped up to the band's end (the band starting at row top).
   // Its x moves by a fused multiply-add, written out: left to the compiler, the same sum was fused in one function
   // and not in another, and walk(), skip() and measure() must reach the same x. The board does it in one instruction.
@@ -389,7 +393,7 @@ struct Canvas {
   void fillRect(float x, float y, float w, float h) {
     Pt a = tx(x, y), b = tx(x + w, y), c = tx(x + w, y + h), d = tx(x, y + h);
     if (st.clip < 0 && st.alpha == 255 && st.fill[3] == 255 && st.b == 0 && st.c == 0 && a.x <= 0 && a.y <= 0 && c.x >= W && c.y >= H) {
-      uint16_t v = 0; blend(&v, st.fill, 255); for (int i = 0; i < W * H; i++) fb[i] = v;      // the background wipe
+      uint16_t v = 0; blend(&v, st.fill, 255); for (int i = rowLo * W; i < rowHi * W; i++) fb[i] = v;      // the background wipe
       return;
     }
     auto gen = [&] { edge(a, b); edge(b, c); edge(c, d); edge(d, a); };
@@ -402,9 +406,9 @@ struct Canvas {
     if (clipTop >= MAX_CLIPS || !clips[clipTop]) { overflow = true; return; }
     uint8_t* m = clips[clipTop]; const uint8_t* was = st.clip >= 0 ? clips[st.clip] : nullptr;
     Box& b = boxes[clipTop];
-    if (!outside) { b = was ? meet(pathBox(), boxes[st.clip]) : pathBox(); rows(m, nullptr, b, 0); paint(gen, nullptr, m, was, false, b); }
+    if (!outside) { b = meet(pathBox(), clipBox()); rows(m, nullptr, b, 0); paint(gen, nullptr, m, was, false, b); }
     else if (was) { b = boxes[st.clip]; rows(m, was, b, 0); paint(gen, nullptr, m, nullptr, true, b); }
-    else { b = ALL; memset(m, 255, W * H); paint(gen, nullptr, m, nullptr, true, b); }
+    else { b = rowsBox(); rows(m, nullptr, b, 255); paint(gen, nullptr, m, nullptr, true, b); }
     st.clip = int8_t(clipTop++); st.ownClip = true;
   }
   // A box of a mask cleared to v, or copied from another.
@@ -420,7 +424,6 @@ struct Canvas {
   // same way so that where they overlap the coverage just saturates ----
   void disc(Pt c, float hw) {
     int k = hw < 0.8f ? 0 : hw < 2.5f ? 1 : hw < 6 ? 2 : 3, n = k == 0 ? 6 : k == 1 ? 10 : k == 2 ? 16 : 24;
-    static float cs[4][25], sn[4][25]; static bool made[4];
     if (!made[k]) { for (int i = 1; i <= n; i++) { float t = -2 * PI_F * i / n; cs[k][i] = cosf(t); sn[k][i] = sinf(t); } made[k] = true; }
     Pt prev{c.x + hw, c.y};
     for (int i = 1; i <= n; i++) { Pt q{c.x + hw * cs[k][i], c.y + hw * sn[k][i]}; edge(prev, q); prev = q; }
@@ -448,7 +451,6 @@ struct Canvas {
     trace(gen); paint(gen, st.stroke, nullptr, nullptr, false, clipBox());
   }
   void strokeEdges(float sc, float hw) {
-    static Pt tmp[MAX_PTS], piece[MAX_PTS + 4];
     for (int i = 0; i < nSubs; i++) {
       const Sub& s = subs[i]; int n = 0;
       for (int k = 0; k < s.n; k++) { Pt p = pts[s.start + k]; if (!n || fabsf(p.x - tmp[n - 1].x) + fabsf(p.y - tmp[n - 1].y) > 1e-3f) tmp[n++] = p; }

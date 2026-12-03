@@ -25,7 +25,8 @@
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
-//   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height and free memory
+//   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height, the cores
+//                     drawing and where their rows meet, frames kept drawn, and free memory
 //   K                 checksum every instruction frame, drawn without the body colour: "k <frame> <crc32>"
 //                     each (minutes; for checking a change to the renderer on the board)
 //   W                 Wi-Fi status: connected or not, IP, signal, where the clock comes from
@@ -84,6 +85,7 @@
 #include <esp_partition.h>
 #include <esp_ota_ops.h>
 #include <esp_heap_caps.h>
+#include <new>
 #include "mbedtls/sha256.h"
 #include <esp_rom_crc.h>
 #define VEC_SWAPPED                    // the sprite buffer holds byte-swapped RGB565
@@ -119,22 +121,61 @@ class LGFX : public lgfx::LGFX_Device {
 };
 static LGFX tft;
 static LGFX_Sprite fb(&tft);
-static vec::Canvas cv;                 // draws instruction frames straight into fb
-// Its coverage buffer holds a band of rows (vec.h) in internal RAM: a buffer the size of the picture fits only in
-// PSRAM, where every shape's sweep over it made an illustrated frame take 130 to 180 ms. A shape's edges, written
-// and read in order, and the clip masks stay in PSRAM.
-static bool allocCanvas() {
+static vec::Canvas cv;                 // draws instruction frames straight into fb: the top rows, on this core
+static vec::Canvas* cv2 = nullptr;     // the bottom rows, on the other core (in PSRAM); none if it could not be made
+// A canvas's coverage buffer holds a band of rows (vec.h) in internal RAM when there is room: a buffer the size of
+// the picture fits only in PSRAM, where every shape's sweep over it made an illustrated frame take 130 to 180 ms. A
+// shape's edges, written and read in order, its arcs and the clip masks (shared by rows) stay in PSRAM.
+static bool setUp(vec::Canvas& c, bool internal) {
   for (int rows : {16, 8}) {
-    cv.acc = (float*)heap_caps_calloc(vec::STRIDE * (rows + 1), sizeof(float), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (cv.acc) { cv.band = rows; break; }
+    if (!internal) break;
+    size_t need = vec::STRIDE * (rows + 1) * sizeof(float);
+    c.acc = (float*)heap_caps_calloc(need, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (c.acc) { c.band = rows; break; }
   }
-  if (!cv.acc) cv.acc = (float*)heap_caps_calloc(vec::STRIDE * (vec::H + 1), sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  cv.edges = (vec::Edge*)heap_caps_malloc(vec::MAX_EDGES * sizeof(vec::Edge), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  cv.marks = (uint32_t*)heap_caps_calloc(vec::MARK_WORDS * cv.band, 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  cv.turns = (vec::Turn*)heap_caps_malloc(vec::TURNS * sizeof(vec::Turn), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!c.acc) { c.band = 16; c.acc = (float*)heap_caps_calloc(vec::STRIDE * (c.band + 1), sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+  c.edges = (vec::Edge*)heap_caps_malloc(vec::MAX_EDGES * sizeof(vec::Edge), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  c.marks = (uint32_t*)heap_caps_calloc(vec::MARK_WORDS * c.band, 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  c.turns = (vec::Turn*)heap_caps_malloc(vec::TURNS * sizeof(vec::Turn), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (c.turns) for (int k = 0; k < vec::TURNS; k++) c.turns[k].n = -1;
+  return c.acc && c.edges && c.marks;
+}
+static bool allocCanvas() {
   for (auto& m : cv.clips) m = (uint8_t*)heap_caps_malloc(vec::W * vec::H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (cv.turns) for (int k = 0; k < vec::TURNS; k++) cv.turns[k].n = -1;
-  return cv.acc && cv.edges && cv.marks;
+  return setUp(cv, true);
+}
+// An instruction frame is drawn by both cores at once: each plays the whole list for its own rows, which gives the
+// pixels one canvas would, and the line between them moves toward an even share so they finish together.
+static TaskHandle_t drawer = nullptr;
+static SemaphoreHandle_t drawn = nullptr;
+static const uint8_t* job = nullptr; static uint32_t jobLen = 0, drawerTook = 0;
+static int split = vec::H / 2;
+static void drawerTask(void*) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    uint32_t t = micros(); cv2->play(job, jobLen); drawerTook = micros() - t;
+    xSemaphoreGive(drawn);
+  }
+}
+static void startDrawer() {
+  void* mem = heap_caps_malloc(sizeof(vec::Canvas), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!mem) return;
+  vec::Canvas* c = new (mem) vec::Canvas();
+  c->fb = cv.fb; c->recolour = cv.recolour;
+  for (int k = 0; k < vec::MAX_CLIPS; k++) c->clips[k] = cv.clips[k];
+  if (!setUp(*c, false) || !(drawn = xSemaphoreCreateBinary())) return;     // internal RAM is kept for Wi-Fi
+  cv2 = c;
+  // priority 1, under the motion sensor's task on that core, so a tap is never missed for a frame
+  if (xTaskCreatePinnedToCore(drawerTask, "draw", 6144, nullptr, 1, &drawer, 0) != pdPASS) drawer = nullptr;
+}
+static void playFrame(const uint8_t* p, uint32_t len) {
+  if (!drawer) { cv.rowLo = 0; cv.rowHi = vec::H; cv.play(p, len); return; }
+  cv.rowLo = 0; cv.rowHi = split; cv2->rowLo = split; cv2->rowHi = vec::H;
+  job = p; jobLen = len; xTaskNotifyGive(drawer);
+  uint32_t t = micros(); cv.play(p, len); uint32_t mine = micros() - t;
+  xSemaphoreTake(drawn, portMAX_DELAY);
+  if (mine > drawerTook + 1500 && split > 24) split -= 4;
+  else if (drawerTook > mine + 1500 && split < vec::H - 24) split += 4;
 }
 static packed::Window win;             // compressed frames are inflated here (its buffer in PSRAM)
 static tinfl_decompressor inflater;    // tinfl's state, 10,992 bytes: static, as it is too big for the loop's stack
@@ -273,12 +314,51 @@ static void recolour8(uint8_t* c) {
 // body-colour swap was made for Lump's magenta (docs/ROADMAP.md, Phase 6). A compressed frame is first
 // inflated into the window; one that does not inflate is not drawn, and said once. Afterwards cv.anchored says
 // whether the frame marked its antenna's ball, and where.
+// Instruction frames already drawn, kept in PSRAM: a mood's loop repeats a few frames (idle 43, working 21), and
+// copying one back takes a fraction of drawing it again. Only the flash art's (a clip can be replaced), each with the
+// body colour it was drawn in and where its antenna's ball is; the one used longest ago makes room.
+struct Kept { int idx = -1; float r, g, b; bool anchored; int16_t ax, ay, ar; uint32_t used; uint16_t* px = nullptr; };
+constexpr int MAX_KEPT = 44;
+static Kept kept[MAX_KEPT];
+static int nKept = 0;
+static uint32_t keptClock = 0;
+static bool keeping = true;                       // off while "K" draws without the body colour
+static void allocKept() {
+  const size_t frame = 240 * 240 * 2, spare = 2560 * 1024;    // PSRAM left for a clip's upload and the rest
+  while (nKept < MAX_KEPT && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= frame + spare) {
+    kept[nKept].px = (uint16_t*)heap_caps_malloc(frame, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!kept[nKept].px) break;
+    nKept++;
+  }
+}
+static bool fromKept(uint16_t idx) {
+  for (int i = 0; i < nKept; i++) {
+    Kept& k = kept[i];
+    if (k.idx != idx || k.r != tintR || k.g != tintG || k.b != tintB) continue;
+    memcpy(fb.getBuffer(), k.px, 240 * 240 * 2);
+    cv.anchored = k.anchored; cv.anchorX = k.ax; cv.anchorY = k.ay; cv.anchorR = k.ar;
+    k.used = ++keptClock;
+    return true;
+  }
+  return false;
+}
+static void toKept(uint16_t idx) {
+  Kept* k = nullptr;
+  for (int i = 0; i < nKept && !k; i++) if (kept[i].idx == idx) k = kept + i;
+  for (int i = 0; i < nKept && !k; i++) if (kept[i].idx < 0) k = kept + i;
+  if (!k) { k = kept; for (int i = 1; i < nKept; i++) if (kept[i].used < k->used) k = kept + i; }
+  memcpy(k->px, fb.getBuffer(), 240 * 240 * 2);
+  k->idx = idx; k->r = tintR; k->g = tintG; k->b = tintB;
+  k->anchored = cv.anchored; k->ax = cv.anchorX; k->ay = cv.anchorY; k->ar = cv.anchorR; k->used = ++keptClock;
+}
 static void drawFrame(uint8_t src, uint16_t idx) {
   const Src& S = A.srcs[src];
   cv.anchored = false;
   uint32_t o = rd32(S.offsets + 4 * idx), kind = o >> 30;
   const uint8_t* p = S.data + (o & 0x3FFFFFFF);
   const uint8_t* end = S.end;
+  bool keep = keeping && nKept && src == 0 && (kind == 1 ? packed::head(p).kind : kind) == 2;
+  if (keep && fromKept(idx)) return;
   if (kind == 1) {
     packed::Head h = packed::head(p);
     const uint8_t* base = h.base == packed::NONE ? nullptr : S.data + (rd32(S.offsets + 4 * h.base) & 0x3FFFFFFF);
@@ -288,7 +368,7 @@ static void drawFrame(uint8_t src, uint16_t idx) {
     kind = h.kind; p = q; end = q + h.size;
   }
   if (kind == 3) { glyphs::draw((uint16_t*)fb.getBuffer(), S.atlas, p + 2, rd16(p)); return; }
-  if (kind == 2) { cv.play(p + 2, rd16(p)); return; }
+  if (kind == 2) { playFrame(p + 2, rd16(p)); if (keep) toKept(idx); return; }
   uint16_t* out = (uint16_t*)fb.getBuffer();
   int i = 0;
   uint16_t lastIn = 0xFFFF, lastOut = 0;
@@ -565,7 +645,7 @@ static void drawAntenna(int step) {
   if (step == -1 || !cv.anchored) return;
   int n = step >= 0 ? antenna::offline(buf, cv.anchorX, cv.anchorY, cv.anchorR, step - 1)
                     : antenna::relink(buf, cv.anchorX, cv.anchorY, cv.anchorR, -2 - step);
-  cv.play(buf, n);
+  cv.rowLo = 0; cv.rowHi = vec::H; cv.play(buf, n);
 }
 // a little unplugged cable, gently reaching for its socket (art that does not mark its antenna)
 static void drawOfflineMark(uint32_t now) {
@@ -622,7 +702,7 @@ static bool frameLog = false;          // "D 1": report every frame's draw time
 // "K": every instruction frame of the art drawn without the body colour, and a checksum of each printed as
 // "k <frame> <crc32>", so a change to the renderer is checked on the board against the one before. Takes minutes.
 static void checksumFrames() {
-  auto keep = cv.recolour; cv.recolour = nullptr;
+  auto colour = cv.recolour; cv.recolour = nullptr; keeping = false;
   const Src& S = A.srcs[0]; uint32_t n = 0;
   for (uint16_t f = 0; f < A.nFrames; f++) {
     uint32_t o = rd32(S.offsets + 4 * f), kind = o >> 30;
@@ -632,14 +712,14 @@ static void checksumFrames() {
     Serial.printf("k %u %08lx\n", (unsigned)f, (unsigned long)esp_rom_crc32_le(0, (const uint8_t*)fb.getBuffer(), 240 * 240 * 2));
     n++; delay(1);
   }
-  cv.recolour = keep; lastFrame = -1;
+  cv.recolour = colour; keeping = true; lastFrame = -1;
   say("ok checksummed %lu frames", (unsigned long)n);
 }
 static void reply() {
-  say("ok mode=%s target=%s playing=%s(%s) fps=%.1f frames=%u seqs=%u draw_ms=%.0f band=%d heap_kb=%u block_kb=%u psram_kb=%u",
+  say("ok mode=%s target=%s playing=%s(%s) fps=%.1f frames=%u seqs=%u draw_ms=%.0f band=%d cores=%d split=%d kept=%d heap_kb=%u block_kb=%u psram_kb=%u",
     demo ? "demo" : offline ? "offline" : "direct", A.moodName[target].c_str(), A.name[curSeq].c_str(),
     A.kind[curSeq] == LOOP ? "loop" : A.kind[curSeq] == TRANS ? "transition" : "event", fps, A.nFrames, A.nSeqs, slowestDraw,
-    cv.band, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+    cv.band, drawer ? 2 : 1, split, nKept, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
     unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
     unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   slowestDraw = 0;
@@ -960,6 +1040,8 @@ void setup() {
     return;
   }
   A.ok = true;
+  startDrawer();
+  allocKept();
   Serial.printf("sage ready: %u moods, %u sequences, %u frames\n", A.nMoods, A.nSeqs, A.nFrames);
   randomSeed(esp_random());
   if (imuInit()) { xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 2, nullptr, 0); Serial.println("imu ready"); }
