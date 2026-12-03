@@ -606,10 +606,10 @@ static volatile float pitch = 0, pitchRate = 0;
 // Spun on the desk (sheet 23): the cube turns under its treads and its body stays behind, turned against the spin
 // the faster it spins, and swings back to face you when it stops; degrees as the figure's yaw (positive: its face to
 // your right). Spun by hand it turns in pushes, so how far it turned is summed across them and forgotten slowly (60
-// degrees a second while it is still): a whole turn is said as "spun <turns>" once the spinning stops.
+// degrees a second while it is still): three quarters of a turn are said as "spun <turns>" once the spinning stops.
 static volatile float turn = 0, turnRate = 0;
 static volatile bool spunPending = false;
-static volatile float spunTurns = 0;
+static volatile float spunTurns = 0, spinSoFar = 0;   // spinSoFar: degrees summed in the spin going on
 constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
 constexpr float REST_Y = 0.35f / 1.0030f, REST_Z = 0.94f / 1.0030f;   // up at rest, as a unit vector
 constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
@@ -709,7 +709,8 @@ static void imuTask(void*) {
       if (moveStart) moveSpin += fabsf(yawRate) * dt;
       if (fabsf(yawRate) > 60) { spinSum += fabsf(yawRate) * dt; lastSpin = ms; }
       else if (spinSum > 0 && ms - lastSpin > 300) spinSum = fmaxf(0, spinSum - 60 * dt);
-      if (spinSum >= 360 && ms - lastSpin > 600) { spunTurns = spinSum / 360; spunPending = true; spinSum = 0; }
+      if (spinSum >= 270 && ms - lastSpin > 600) { spunTurns = spinSum / 360; spunPending = true; spinSum = 0; }
+      spinSoFar = spinSum;
       if (moveStart && ms - lastMove > 500) {
         // a move that was mostly a spin is the spin's, not a move of its own
         if (lastMove - moveStart >= 100 && !moveShook && moveSpin < 90) { movedPeak = movePeak; movedPending = true; }
@@ -930,7 +931,7 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok overlay working=%d waiting=%d unseen=%d", ovWorking, ovWaiting, ovUnseen);
     return;
   }
-  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f pitch=%.1f turn=%.0f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)pitch, (float)turn, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
+  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f pitch=%.1f turn=%.0f spun=%.0f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)pitch, (float)turn, (float)spinSoFar, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
   if (cmd == 'i') { say("ok imu=%s peak=%.2fg taps=%lu threshold=%.2fg", imuAddr ? "on" : "missing", (float)peakJolt, (unsigned long)tapCount, (float)tapThreshold); return; }
   if (cmd == 'T') { float t = arg.toFloat(); if (t > 0.05f && t < 4) tapThreshold = t; say("ok threshold=%.2fg", (float)tapThreshold); return; }
   if (cmd == 'c') {
