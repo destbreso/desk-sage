@@ -419,16 +419,35 @@ static bool imuRead(uint8_t reg, uint8_t* buf, int n) {
   for (int i = 0; i < n; i++) buf[i] = Wire.read();
   return true;
 }
+// A reset of the ESP32 does not reset the sensor: caught in the middle of a read, the sensor can go on holding SDA
+// low, and then it never answers. Nine clocks let it finish its byte, and a STOP frees the bus.
+static void i2cRecover() {
+  pinMode(IMU_SDA, INPUT_PULLUP);
+  pinMode(IMU_SCL, OUTPUT_OPEN_DRAIN);
+  digitalWrite(IMU_SCL, HIGH);
+  for (int i = 0; i < 9 && digitalRead(IMU_SDA) == LOW; i++) {
+    digitalWrite(IMU_SCL, LOW); delayMicroseconds(5);
+    digitalWrite(IMU_SCL, HIGH); delayMicroseconds(5);
+  }
+  pinMode(IMU_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(IMU_SDA, LOW); delayMicroseconds(5);
+  digitalWrite(IMU_SCL, HIGH); delayMicroseconds(5);
+  digitalWrite(IMU_SDA, HIGH); delayMicroseconds(5);
+}
+
 static bool imuInit() {
-  Wire.begin(IMU_SDA, IMU_SCL, 400000);
-  for (uint8_t a : {0x6B, 0x6A}) {
-    imuAddr = a; uint8_t who = 0;
-    if (imuRead(0x00, &who, 1) && who == 0x05) {
-      imuWrite(0x60, 0xB0); delay(20);            // soft reset
-      imuWrite(0x02, 0x40);                       // CTRL1: register auto-increment, little endian
-      imuWrite(0x03, 0x13);                       // CTRL2: accel +-4 g, 1000 Hz: a light tap lasts a few ms
-      imuWrite(0x08, 0x01);                       // CTRL7: accelerometer on
-      return true;
+  for (int attempt = 0; attempt < 4; attempt++) {
+    if (attempt) { Wire.end(); i2cRecover(); delay(10); }
+    Wire.begin(IMU_SDA, IMU_SCL, 400000);
+    for (uint8_t a : {0x6B, 0x6A}) {
+      imuAddr = a; uint8_t who = 0;
+      if (imuRead(0x00, &who, 1) && who == 0x05) {
+        imuWrite(0x60, 0xB0); delay(20);          // soft reset
+        imuWrite(0x02, 0x40);                     // CTRL1: register auto-increment, little endian
+        imuWrite(0x03, 0x13);                     // CTRL2: accel +-4 g, 1000 Hz: a light tap lasts a few ms
+        imuWrite(0x08, 0x01);                     // CTRL7: accelerometer on
+        return true;
+      }
     }
   }
   imuAddr = 0; return false;
