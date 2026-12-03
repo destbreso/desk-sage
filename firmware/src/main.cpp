@@ -643,9 +643,10 @@ static void imuTask(void*) {
       if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
       if (ms - lastHard > 2000) shakeSaid = false;
       bool shaking = shakeStart && ms - shakeStart > 300;
-      // a tap is a jolt to a cube at rest: one being held, tilted or slid jolts too, and is not tapped
-      if (sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.05f || spin > 10) calmSince = ms + 150;
+      // a tap is a jolt to a cube that was at rest until then: one being held, tilted or slid jolts too, and is not
+      // tapped (whether it was at rest is read before this sample, which carries the tap's own jolt)
       bool calm = (int32_t)(ms - calmSince) >= 0;
+      if (sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.05f || spin > 10) calmSince = ms + 150;
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
