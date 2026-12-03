@@ -69,6 +69,8 @@ Some of these reach the mind already as one act each (a new session, tests, buil
 | Late at night | the clock | yawns, then suggests sleep |
 | The author is away, then back | macOS idle time, the screen locked | dozes; hello on return |
 
+- **The Mac's camera as a sense** (the author, 2026-12-03). If the Mac has a camera, the bridge could watch through it, for the author as a sense: whether someone is at the desk (it sleeps and wakes by that instead of half an hour without a prompt), whether you are looking at it (on the website it likes being looked at: it would look back), its eyes following your face, a wave for a hello. On the Mac and nowhere else: macOS's Vision framework finds faces, where they look and hands, on the Mac itself; no frame is stored or leaves it, and the mind is told only what happened (someone came, you looked, you waved), as with every other signal. Only if the author turns it on, with the camera permission asked for Desk Sage, and the camera's light then shows it is on. What it costs in the Mac's processor at a few frames a second is to measure first.
+
 ## Phase 5: the gallery
 
 - Every animation of Sage (moods, transitions, acts and reactions), each with what triggers it, replayed from the baked frames, with the emulator beside it to try them. The page there now (`gallery/index.html`, Lump's) replays only uncompressed instruction frames: glyph, pixel and compressed frames (all of Sage's since version 7) show black.
