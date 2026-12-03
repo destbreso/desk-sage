@@ -148,6 +148,7 @@
       roll: q(-0.35 * r * 0.9 - 0.0007 * thv, 0.01),                         // the head kept nearer level, lagging the swing
       antennaBend: q(Math.max(-0.9, Math.min(0.9, -0.006 * thv)), 0.02),     // the antenna whipping against the swing
       look: [q(Math.sign(th) * Math.min(1, a / 20)), a > 12 ? 0.25 : 0],     // the eyes on where it falls
+      eyes: a >= 6 ? "startled" : null,                                      // startled, as falling back (the author)
       mood: a < 6 ? "calm" : a < 18 ? "worried" : "upset",
       squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,                         // back on both feet, fast: a small squash
     };
