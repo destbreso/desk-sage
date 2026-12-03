@@ -24,7 +24,8 @@
 <script>
 // The page tools/export_frames.py bakes from (window.__lump): every mood the firmware and the bridge
 // name, drawn as plain geometry, with a transition between every pair of base moods, the events the
-// firmware calls by name (fidgets, hello, oops, the tap gags, meeting prep, the night startle) and,
+// board and the bridge play (hello, the bridge's oops, and fidget_* and tap_* acts for the board to
+// choose by mood, the gags, meeting prep and the night startle among them) and,
 // through L.CLIPS (--define), clips made of these drawings. A drawing is named by an id and depends on
 // nothing else, so frames that look the same are stored once.
 (() => {
@@ -37,7 +38,7 @@
   // none of these is a pink or a purple, which the board would take for the body colour
   const COL = { idle: '#3dd6c6', working: '#ffb000', alert: '#ff6a00', waiting: '#ff3b30', done: '#4cd964', longhaul: '#c88a00',
                 night: '#8fb8ff', meeting: '#3d8bff', awake: '#fff1dc', letter: '#a8e6ff' };
-  const GAGS = ['shock', 'moto', 'wolf', 'accordion', 'anvil', 'disco', 'banana', 'balloon', 'sneeze', 'moon', 'bomb'];   // main.cpp's pickTap()
+  const GAGS = ['shock', 'moto', 'wolf', 'accordion', 'anvil', 'disco', 'banana', 'balloon', 'sneeze', 'moon', 'bomb'];   // tap acts, chosen by main.cpp's pickAct()
   const DAYTIME = ['idle', 'working', 'alert', 'done', 'awake', 'letter'];   // waiting and longhaul fall back to their base's
   const TRANS_LEN = 8;
   let tint = '#FF7A45';

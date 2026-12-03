@@ -24,9 +24,9 @@ It is public, and it names no other project or repository of the author's: only 
 - Before a look is baked or changed at scale, show the author a sheet (the reference, now, the proposal) and wait for the yes. Every sheet is kept in `design/sheets/`, numbered after the last, with a line in its README saying what it shows and what was decided: they are the reference for every look after.
 - The README's gallery images carry a fingerprint of their content (`?v=` and the first eight characters of the GIF's SHA-1): after drawing the GIFs again, update every fingerprint, or GitHub's image proxy and browsers keep showing the old ones.
 
-## No hardware yet
+## The board and the emulator
 
-- Everything is built and checked in the emulator (`emulator/`) against the real bridge. The firmware is compiled but not flashed until the board arrives; a check that needs the board is said to be missing, never assumed.
+- Sage runs on the board since 2026-12-02 (`docs/HISTORY.md`, "On the board"). Every change is still built and checked first in the emulator (`emulator/`) against the real bridge, then on the board; a check that needs the board and was not run there is said to be missing, never assumed.
 - The real firmware also runs in Espressif's QEMU (`tools/qemu/`, its README says how): flash, the ROM, PSRAM and UART0 are emulated, and its screen is compared with the emulator's; the ST7789, the IMU, Wi-Fi and the backlight are not, and no timing measured there says anything about the board.
 - Heavy jobs (bakes, renders, compiles in a loop) run under `nice -n 19`.
 

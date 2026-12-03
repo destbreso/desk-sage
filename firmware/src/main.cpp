@@ -8,8 +8,9 @@
 // The previous Vec firmware lives in archive/vec_main.cpp.
 //
 // Moods loop (idle, working, alert, done, waiting, longhaul, night, ...: the art's names). Changing mood always
-// plays the drawn transition; acts (events) play once and return to their mood. Nothing here names an act of the
-// art but the rain's (glyph_form, glyph_dissolve) and hello, played only if the art holds them.
+// plays the drawn transition; acts (events) play once and return to their mood. The only acts named here, each
+// played only if the art holds it: the rain's (glyph_form, glyph_dissolve), hello, the offline answers to a touch
+// (tap_dizzy, cam_wake, sulk) and balance, the poses a lean is drawn from.
 //
 // Serial protocol (115200, newline-terminated), answered with "ok ..." or "err ...":
 //   s <mood>          head to a mood: idle working alert done waiting longhaul night ...

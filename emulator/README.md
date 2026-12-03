@@ -85,7 +85,7 @@ node emulator/checks/realistic.mjs [--shots DIR] # Realistic with the real bridg
 
 ## The test card
 
-`testcard/` stands in for a character until Sage is drawn: it is not Sage, nothing in it is a character, and it is MIT like the rest of the engine. `testcard/index.html` implements the interface `tools/export_frames.py` bakes from (`window.__lump`: `meta`, `seqLen`, `at`, `atSeq`, `fxFor`, `render`, `setTint`, `CLIPS`) and draws one plain shape per mood:
+`testcard/` is an art with no character in it, the one to start from for a character of your own (`docs/YOUR-OWN-CHARACTER.md`): it is not Sage, nothing in it is a character, and it is MIT like the rest of the engine. `testcard/index.html` implements the interface `tools/export_frames.py` bakes from (`window.__lump`: `meta`, `seqLen`, `at`, `atSeq`, `fxFor`, `render`, `setTint`, `CLIPS`) and draws one plain shape per mood:
 
 | Mood | Shape |
 |---|---|
@@ -102,7 +102,7 @@ node emulator/checks/realistic.mjs [--shots DIR] # Realistic with the real bridg
 
 The bar under every shape is drawn in the body-colour marker, so the board's `c` command repaints it. Every pair of base moods has a transition (the mood shrinks away, the next grows in), and there are events in the shape of desk-buddy's: `hello`, `oops`, three fidgets, a tap act for each daytime mood eleven times over (one shared ripple each, so the readout names the one the board chose), meeting prep and a night startle. The board's own choice of a tap picks among those drawn for its mood, so the card exercises the choice by mood that Sage's art, whose acts all start from idle, does not. `testcard/ping.clip` is a clip made of the card's own drawings through the tool's `--define`.
 
-Baking them (headless Chrome, or Playwright's headless shell through `CHROME`):
+Baking them (headless Chrome, or Playwright's headless shell through `CHROME`; the bake also builds the firmware's own decoders with `clang++`, from Xcode's command line tools, to check every frame against them):
 
 ```sh
 export CHROME=~/Library/Caches/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-mac-arm64/chrome-headless-shell
