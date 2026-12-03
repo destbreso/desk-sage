@@ -1,5 +1,5 @@
 // The board's logic on a fake clock: parsing, the state graph and its routes, what it does on its
-// own over time, taps, clips, colour, the corner marks and the backlight.
+// own over time, taps, clips, colour, the corner marks and the backlight, and how its body answers the cube being moved.
 //   cd emulator && node --test
 
 import { test, describe } from 'node:test';
@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import { Board, ESCALATE_MS, LONGHAUL_MS, HOST_TIMEOUT_MS, BL_NIGHT, MAX_SRC, WOKEN_MS } from '../board.mjs';
 import { encode, solid, solidOps, clip, sageLike } from './fixture.mjs';
 import { inflate } from '../inflate-node.mjs';
+import { Hand, GESTURES } from '../gestures.mjs';
+import { BALANCE_STEPS } from '../board.mjs';
 
 const TESTCARD = new Uint8Array(readFileSync(new URL('../testcard/testcard.bin', import.meta.url)));
 
@@ -471,3 +473,113 @@ describe('commands', () => {
     assert.deepEqual(m.b.problems, []);
   });
 });
+
+// Sage's moods and the acts a move plays, with its balance poses: 117 frames of their own, after frame 0
+function moving() {
+  const moods = [['idle', 0], ['working', 1], ['alert', 2], ['night', 3]];
+  const loops = moods.map(([n], i) => [0, i, i, n, [0, 0]]);
+  const trans = [1, 2, 3].flatMap(i => [[1, 0, i, `idle_to_${moods[i][0]}`, Array(12).fill(0)], [1, i, 0, `${moods[i][0]}_to_idle`, Array(12).fill(0)]]);
+  const acts = ['glyph_form', 'glyph_dissolve', 'tap_hello', 'tap_dizzy', 'cam_wake', 'sulk'].map(a => [2, 0, 0, a, Array(24).fill(0)]);
+  const poses = 9 * BALANCE_STEPS, balance = [2, 0, 0, 'balance', Array.from({ length: poses }, (_, i) => i + 1)];
+  const frames = Array.from({ length: poses + 1 }, (_, i) => solidOps(i % 200, 30, 30));
+  return encode({ moods, seqs: [...loops, ...trans, ...acts, balance], frames });
+}
+// a board fed by a hand, with what it draws recorded: the balance pose (its place in the sequence) or null
+function moved() {
+  const m = make(moving(), { draw: false }), hand = new Hand();
+  m.b.feel = ms => hand.reading(ms);
+  m.drawn = []; m.rolled = [];
+  m.b.drawFrame = (src, idx) => m.drawn.push(idx >= 1 && idx <= 9 * BALANCE_STEPS ? idx - 1 : null);
+  m.b.rollPicture = dx => m.rolled.push(dx);
+  m.gesture = name => { assert.ok(hand.start(name, m.clock.t), name); };
+  m.run(9000, 4);                                              // out of the rain, and settled in idle
+  m.said.length = 0; m.drawn.length = 0;
+  return m;
+}
+
+describe('the cube moved (motion.h, fed by the demo\'s gestures)', () => {
+  test('tilted to one side and held, its body leans the other way on its treads, and is itself again after', () => {
+    const m = moved();
+    m.gesture('tilt-right'); m.run(1500, 4);
+    const pose = m.drawn.at(-1), lean = m.b.mo.lean;
+    assert.ok(pose !== null && pose < 3 * BALANCE_STEPS, `a side to side pose (${pose})`);
+    assert.ok(Math.abs(lean) > 8, `it leans (${lean.toFixed(1)} degrees)`);
+    assert.equal(Math.sign(Math.floor(pose / 3) - 6), Math.sign(lean), 'the pose drawn leans the way its body does');
+    m.run(5000, 4);
+    assert.equal(m.drawn.at(-1), null, 'settled, it draws what plays again');
+    assert.deepEqual(m.said, ['moved 0.17', 'moved 0.17'], 'tilting it and setting it back are two moves');
+  });
+
+  test('tipped toward you or away, it shows the forward and back poses', () => {
+    for (const name of ['tip-toward', 'tip-away']) {
+      const m = moved();
+      m.gesture(name); m.run(1500, 4);
+      const pose = m.drawn.at(-1);
+      assert.ok(pose >= 3 * BALANCE_STEPS && pose < 6 * BALANCE_STEPS, `${name}: a forward and back pose (${pose})`);
+    }
+  });
+
+  test('slid and stopped, the picture rolls sideways and comes home', () => {
+    const m = moved();
+    m.gesture('slide'); m.run(1200, 4);
+    assert.ok(m.rolled.some(dx => Math.abs(dx) > 20), `it rolled (${Math.max(...m.rolled.map(Math.abs))} px at most)`);
+    m.rolled.length = 0; m.run(5000, 4);
+    assert.equal(m.drawnShiftAfter = m.b.drawnShift, 0, 'and is back in the middle');
+  });
+
+  test('shaken 1.6 s with no bridge it is dizzy; 3 s, it loosens into glyphs and forms again', () => {
+    let m = moved();
+    m.gesture('shake'); m.run(2500, 4);
+    assert.deepEqual(m.said, ['shake 1.6']);
+    assert.equal(m.b.state().playing, 'tap_dizzy');
+    m = moved();
+    m.gesture('shake-long');
+    const seen = trace(m, 6000);
+    assert.equal(m.said[0], 'shake 3.0');
+    assert.ok(seen.includes('glyph_dissolve') && seen.indexOf('glyph_form') > seen.indexOf('glyph_dissolve'), seen.join(' > '));
+  });
+
+  test('spun a turn with no bridge it is dizzy, and the spin is not also a move', () => {
+    const m = moved();
+    m.gesture('spin'); m.run(GESTURES.spin.seconds * 1000 + 1000, 4);
+    assert.deepEqual(m.said, ['spun 0.9']);
+    assert.equal(m.b.state().playing, 'tap_dizzy');
+    assert.ok(m.drawn.some(p => p !== null && p >= 6 * BALANCE_STEPS), 'while it turned, its body stayed behind (a turned pose)');
+  });
+
+  test('with the bridge there it only says what happened, and its body still answers', () => {
+    const m = moved();
+    m.cmd('h 43200');
+    m.gesture('shake'); m.run(2500, 4);
+    assert.ok(m.said.includes('shake 1.6'));
+    assert.notEqual(m.b.state().playing, 'tap_dizzy', 'the mind chooses what plays');
+    assert.ok(m.drawn.some(p => p !== null), 'it balanced while shaken');
+  });
+
+  test('asleep with no bridge, any move wakes it, crosser the harder', () => {
+    for (const [name, act] of [['tilt-left', 'cam_wake'], ['slide', 'tap_dizzy']]) {      // moved 0.17 g, and 0.68
+      const m = moved();
+      m.cmd('h 7100');                                         // 01:58
+      m.run(HOST_TIMEOUT_MS + 2000, 20);
+      assert.equal(m.b.state().target, 'night');
+      m.gesture(name);
+      assert.ok(trace(m, 4000).includes(act), `${name}: ${act}`);
+    }
+  });
+
+  test('a jolt while it shakes is not a tap', () => {
+    const m = moved();
+    m.gesture('shake'); m.run(600, 4);
+    m.b.sample(0.5); m.run(8, 4);
+    assert.equal(m.b.state().taps, 0);
+  });
+
+  test('"g" says how it is moving', () => {
+    const m = moved();
+    m.gesture('tilt-left'); m.run(1200, 4);
+    m.cmd('g');
+    assert.match(m.said.at(-1), /^ok up=-?0\.\d\d,0\.\d\d,0\.\d\d lean=-?\d+\.\d pitch=-?\d+\.\d turn=-?\d+ spun=\d+ slide=-?\d+ move=/);
+    assert.ok(Math.abs(parseFloat(m.said.at(-1).split('lean=')[1])) > 8);
+  });
+});
+

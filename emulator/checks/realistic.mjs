@@ -4,7 +4,7 @@
 // bridge, and a drag or a click beside it is not; the link switch cuts it (the countdown, the wait skipped, the board
 // offline with its antenna dark) and restores it (the relink and the hello); then the bridge is stopped and the
 // antenna goes dark after the board's own minute. From a static server (no bridge): the committed art, the stand-in
-// bridge's relink, the Serial box's command list and completion, and the choice of view remembered (or not, when
+// bridge's relink, a gesture moving the cube and the board answering it, the Serial box's command list and completion, and the choice of view remembered (or not, when
 // storage is blocked). Prints what it measured; with --shots DIR, saves a contact sheet and the captures there.
 //
 //   node emulator/checks/realistic.mjs [--art firmware/data/sage.bin] [--shots DIR]
@@ -205,6 +205,17 @@ try {
   await page.ev('window.__emu.realistic.view(' + JSON.stringify(near) + ')');
   await sleep(400);
   await deviceShot('no bridge: on its own, its antenna dark');
+  // the hand: a button moves the cube, and the board feels it and answers on its own
+  await press('#gestures button:nth-of-type(2)');              // tilt it to the right
+  await sleep(1200);
+  const lean = await page.ev('window.__emu.board.mo.lean');
+  await deviceShot('tilted: its body leans on its treads');
+  await sleep(2500);
+  await press('#gestures button:nth-of-type(6)');              // shake it
+  await waitFor('dizzy', async () => (await state()).playing === 'tap_dizzy', 5000).catch(() => null);
+  const shaken = (await state()).playing, heard = await text('#log');
+  check('a gesture moves the cube and the board answers: tilted, its body leans; shaken with no bridge, it is dizzy', Math.abs(lean) > 8 && shaken === 'tap_dizzy' && /moved 0\.17/.test(heard) && /shake 1\.6/.test(heard), { lean: +lean.toFixed(1), playing: shaken });
+  await sleep(2000);
   let s0 = (await rec()).length;
   await press('#linkbtn');
   await waitFor('the stand-in', async () => (await state()).mode === 'direct', 3000);

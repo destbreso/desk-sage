@@ -11,6 +11,7 @@ import * as glyphs from './glyphs.mjs';
 import * as packed from './packed.mjs';
 import * as antenna from './antenna.mjs';
 import { Sprite, color565 } from './lgfx.mjs';
+import { Motion, REST_Y, REST_Z } from './motion.mjs';
 
 export const LOOP = 0, TRANS = 1, EVENT = 2;
 export const MAX_MOODS = 12, MAX_SRC = 33, MAX_SEQ = 750 + MAX_SRC - 1;     // source 0 is the flash art, the rest are clips
@@ -21,11 +22,17 @@ export const HOST_TIMEOUT_MS = 60000, OFFLINE_MARK_AFTER_MS = 8000;
 export const NIGHT_FROM = 0, NIGHT_UNTIL = 8;
 export const TAP_GAP_MS = 600;                                  // imuTask: a jolt this soon after a tap is the same tap
 export const CLIP_MAX_BYTES = 2 * 1024 * 1024;
+// The balance poses (sheets 20, 21 and 23): 3 * BALANCE_STEPS frames a side to side lean of (k - 6) * BALANCE_DEG, then as
+// many forward and back, then as many turned by (k - 6) * TURN_DEG, if the art has them
+export const BALANCE_STEPS = 13, BALANCE_DEG = 5, TURN_DEG = 10;
+// at rest on the desk, as the sensor reads it (int16 steps of 1/8192 g): up only
+export const AT_REST = [0, Math.round(REST_Y * 8192) / 8192, Math.round(REST_Z * 8192) / 8192, 0, 0, 0];
 
 const rd16 = (b, p) => b[p] | (b[p + 1] << 8);
 const rd32 = (b, p) => (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
 const toInt = s => { const v = parseInt(s, 10); return Number.isNaN(v) ? 0 : v; };       // Arduino String::toInt
 const toFloat = s => { const v = parseFloat(s); return Number.isNaN(v) ? 0 : v; };
+const lround = v => Math.sign(v) * Math.round(Math.abs(v));                            // lroundf: halves away from zero
 const decoder = new TextDecoder('latin1');
 
 function newSrc() { return { buf: null, offsets: 0, data: 0, end: 0, atlas: glyphs.emptyAtlas(), own: null, name: '', used: 0, tap: false }; }
@@ -70,6 +77,10 @@ export class Board {
     this.blLast = 0; this.blLevel = BL_DAY;
     // motion sensor
     this.tapPending = false; this.tapThreshold = 0.35; this.peakJolt = 0; this.peakAt = 0; this.tapCount = 0; this.lastTap = 0;
+    // imuTask's motion (motion.h), fed a sample every millisecond from `feel` (the page's hand; at rest without it)
+    this.mo = new Motion(); this.imuAt = -1; this.feel = null;
+    this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
+    this.balanceSeq = -1; this.balanceBoth = false; this.balanceTurn = false; this.balancing = false; this.settledAt = 0; this.drawnShift = 0;
     // the bridge
     this.lastHost = 0; this.clockAt = 0; this.clockBase = -1; this.hostSeen = false; this.offline = true;
     this.offlineSince = 0; this.relinkAt = 0; this.relinking = false;      // when it went offline; when its ball lit again
@@ -142,6 +153,13 @@ export class Board {
       else if (A.kind[i] === TRANS) A.transOf[A.from[i]][A.to[i]] = i;
     }
     if (!clip) for (let m = 0; m < nMoods; m++) if (A.loopOf[m] < 0) return false;
+    if (!clip) {                                               // its balance poses, if the art has them, all of them (sheet 20)
+      this.balanceSeq = -1;
+      for (let i = first; i < first + n; i++)
+        if (A.name[i] === 'balance' && A.len[i] % (3 * BALANCE_STEPS) === 0 && A.len[i] <= 9 * BALANCE_STEPS) {
+          this.balanceSeq = i; this.balanceBoth = A.len[i] >= 6 * BALANCE_STEPS; this.balanceTurn = A.len[i] === 9 * BALANCE_STEPS;
+        }
+    }
     const atlas = glyphs.emptyAtlas();
     if (version >= 6 && (p = glyphs.parseAtlas(buf, p, end, atlas)) < 0) return false;
     if (!room(nFrames * 4)) return false;
@@ -335,7 +353,29 @@ export class Board {
   sample(jolt) {
     const now = this.millis();
     if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
-    if (jolt > this.tapThreshold && now - this.lastTap > TAP_GAP_MS) { this.lastTap = now; this.tapCount++; this.tapPending = true; }
+    if (jolt > this.tapThreshold && now - this.lastTap > TAP_GAP_MS && !this.mo.shaking && this.mo.calm) { this.lastTap = now; this.tapCount++; this.tapPending = true; }
+  }
+  // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
+  feelTo(now) {
+    if (this.imuAt < 0 || now - this.imuAt > 2000) this.imuAt = Math.max(0, now - 2000);
+    for (let t = this.imuAt + 1; t <= now; t++) {
+      const r = this.feel ? this.feel(t) : AT_REST;
+      this.mo.step(r[0], r[1], r[2], r[3], r[4], r[5], 0.001, t);
+      if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
+      if (this.mo.movedPending) { this.movedPeak = this.mo.movedPeak; this.movedPending = true; this.mo.movedPending = false; }
+      if (this.mo.spunPending) { this.spunTurns = this.mo.spunTurns; this.spunPending = true; this.mo.spunPending = false; }
+    }
+    this.imuAt = now;
+  }
+  // rollPicture(): the picture moved sideways by dx pixels, black coming in behind: how it rolls on the cube's floor
+  rollPicture(dx) {
+    const px = this.fb, n = W - Math.abs(dx);
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      if (n <= 0) { px.fill(0, row, row + W); continue; }
+      if (dx > 0) { px.copyWithin(row + dx, row, row + n); px.fill(0, row, row + dx); }
+      else { px.copyWithin(row, row - dx, row + W); px.fill(0, row + n, row + W); }
+    }
   }
 
   // ---------- on its own: no bridge ----------
@@ -479,8 +519,11 @@ export class Board {
       this.say(`ok imu=on peak=${peak.toFixed(2)}g taps=${this.tapCount} threshold=${this.tapThreshold.toFixed(2)}g`);
       return;
     }
-    // the emulator is never moved: it reads as the board standing still on the desk (its sensor sits about 20 degrees back)
-    if (cmd === 'g') { this.say('ok up=0.00,0.35,0.94 lean=0.0 pitch=0.0 turn=0 spun=0 slide=0 move=0.00,0.00,0.00 spin=0'); return; }
+    if (cmd === 'g') {
+      const m = this.mo, f2 = v => v.toFixed(2), f1 = v => v.toFixed(1), f0 = v => v.toFixed(0);
+      this.say(`ok up=${f2(m.upX)},${f2(m.upY)},${f2(m.upZ)} lean=${f1(m.lean)} pitch=${f1(m.pitch)} turn=${f0(m.turn)} spun=${f0(m.spinSoFar)} slide=${f0(m.slide)} move=${f2(m.linX)},${f2(m.linY)},${f2(m.linZ)} spin=${f0(m.spin)}`);
+      return;
+    }
     if (cmd === 'T') { const t = toFloat(arg); if (t > 0.05 && t < 4) this.tapThreshold = t; this.say(`ok threshold=${this.tapThreshold.toFixed(2)}g`); return; }
     if (cmd === 'c') {
       if (arg.startsWith('#')) arg = arg.substring(1);
@@ -570,12 +613,34 @@ export class Board {
   // ---------- loop() ----------
   loop() {
     this.pollSerial();
+    this.feelTo(this.millis());
     if (!this.A.ok) return;
     const A = this.A;
     if (this.tapPending) {
       this.tapPending = false;
       this.say('tap');                                         // the bridge decides what a tap means, and its mind what plays
       if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }    // on its own, it answers itself, and is awake a while
+    }
+    if (this.shakePending) {
+      this.shakePending = false;
+      const secs = this.shakeSecs;
+      this.say(`shake ${secs.toFixed(1)}`);                    // the bridge's mind decides: dizzy, loosened into glyphs, or cross
+      if (this.offline) { this.wokenAt = this.millis(); this.playEvent(secs >= 3 ? 'glyph_dissolve' : 'tap_dizzy'); }
+    }
+    if (this.spunPending) {
+      this.spunPending = false;
+      this.say(`spun ${this.spunTurns.toFixed(1)}`);           // the bridge's mind decides: dizzy, or cross if overdone
+      if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap_dizzy'); }
+    }
+    if (this.movedPending) {
+      this.movedPending = false;
+      const g = this.movedPeak;
+      this.say(`moved ${g.toFixed(2)}`);                       // the bridge's mind decides; asleep, it wakes, crosser the harder
+      if (this.offline) {
+        const was = this.asleep(this.millis());
+        this.wokenAt = this.millis();
+        if (was) this.playEvent(g < 0.3 ? 'cam_wake' : g < 0.7 ? 'tap_dizzy' : 'sulk');
+      }
     }
     const now = this.millis();                                 // read after the tap: an act started this pass must not look old
     this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.backlight(now);
@@ -592,11 +657,29 @@ export class Board {
     }
     const overlayTick = Math.floor(now / 100), ov = this.overlayVisible(now);    // corner extras animate at ~10 fps
     const ant = this.antennaStep(now);                         // its antenna at 24 steps a second while a ring goes out
-    const frame = (A.src[cur] << 16) | idx;
-    if (frame !== this.lastFrame || ant !== this.lastAntenna || (ov && overlayTick !== this.lastOverlayTick)) {
+    // While its body answers a tilt or a push it shows its balance (sheet 20) instead of what plays, which goes on
+    // underneath; it rolls by the whole picture moving sideways.
+    const m = this.mo, l = m.lean, lv = m.leanRate, sl = m.slide;
+    const pl = this.balanceBoth ? m.pitch : 0, pv = this.balanceBoth ? m.pitchRate : 0, tl = this.balanceTurn ? m.turn : 0, tv = this.balanceTurn ? m.turnRate : 0;
+    if (this.balanceSeq >= 0 && (Math.abs(l) >= 2 || Math.abs(lv) >= 40 || Math.abs(sl) >= 3 || Math.abs(pl) >= 2 || Math.abs(pv) >= 40 || Math.abs(tl) >= 4 || Math.abs(tv) >= 60)) {
+      this.balancing = true; this.settledAt = now;
+    } else if (this.balancing && now - this.settledAt > 300) this.balancing = false;
+    let src = A.src[cur], shown = idx;
+    if (this.balancing) {                                      // the axis that moves it most (a turn counts half: its range is wider)
+      let axis = Math.abs(pl) > Math.abs(l) ? 1 : 0;
+      if (Math.abs(tl) / 2 > Math.max(Math.abs(l), Math.abs(pl))) axis = 2;
+      const a = axis === 0 ? l : axis === 1 ? pl : tl, v = axis === 0 ? lv : axis === 1 ? pv : tv;
+      const k = Math.max(-6, Math.min(6, lround(a / (axis === 2 ? TURN_DEG : BALANCE_DEG)))) + 6, mm = v < -40 ? 0 : v > 40 ? 2 : 1;
+      src = A.src[this.balanceSeq]; shown = rd16(A.seqBuf[this.balanceSeq], A.seq[this.balanceSeq] + 2 * (axis * 3 * BALANCE_STEPS + 3 * k + mm));
+    }
+    const frame = (src << 16) | shown;
+    const shift = Math.abs(sl) < 2 ? 0 : lround(sl);
+    if (frame !== this.lastFrame || ant !== this.lastAntenna || (ov && overlayTick !== this.lastOverlayTick) || shift !== this.drawnShift) {
+      this.drawnShift = shift;
       this.lastOverlayTick = overlayTick;
       const began = this.micros();
-      this.drawFrame(A.src[cur], idx);
+      this.drawFrame(src, shown);
+      if (shift) { this.rollPicture(shift); this.cv.anchorX += shift * 16; }
       this.drawAntenna(ant);
       this.drawMs = (this.micros() - began) / 1000;            // this machine's time, not the board's
       this.slowestDraw = Math.max(this.slowestDraw, this.drawMs);

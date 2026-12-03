@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { rotation } from './gestures.mjs';
 
 const TAP_SLOP = 6, TAP_MS = 600;           // a press that moves less and lifts sooner is a tap, not a turn
 const HOME = { az: 20, el: 22, D: 140 };    // from above, as it sits below your eyes: the cube square to you, Sage whole in it
@@ -19,7 +20,8 @@ function loadScript(src) {                  // model.js is a classic script, so 
   });
 }
 
-export async function createDevice(host, { source, onTap, capture = false }) {
+// pose: where a hand has the device now (emulator/gestures.mjs), or nothing for at rest on the desk
+export async function createDevice(host, { source, onTap, capture = false, pose = null }) {
   const NS = window.DeskSageHardware;
   if (!NS || !NS.buildModel) await loadScript(new URL('../hardware/model.js', import.meta.url).href);
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: capture });
@@ -42,7 +44,10 @@ export async function createDevice(host, { source, onTap, capture = false }) {
   const model = window.DeskSageHardware.buildModel(THREE, { mergeGeometries });
   await model.ready;
   model.update(0, { prism: 0, display: 0 });             // level 0: the whole device, put together
-  scene.add(model.root);
+  const rig = new THREE.Group();                         // the hand: the device turned about a pivot and moved
+  rig.matrixAutoUpdate = false;
+  rig.add(model.root);
+  scene.add(rig);
 
   // the desk: a faint grid fading out, and a soft shadow under the stand
   const desk = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
@@ -119,8 +124,17 @@ export async function createDevice(host, { source, onTap, capture = false }) {
   new ResizeObserver(resize).observe(host);
   resize();
 
+  function hold() {
+    const p = pose ? pose() : {}, R = rotation(p), c = p.pivot || [0, 0, 0], at = [p.x || 0, p.y || 0, p.z || 0];
+    const t = [0, 1, 2].map(i => c[i] - (R[i][0] * c[0] + R[i][1] * c[1] + R[i][2] * c[2]) + at[i]);
+    rig.matrix.set(R[0][0], R[0][1], R[0][2], t[0], R[1][0], R[1][1], R[1][2], t[1], R[2][0], R[2][1], R[2][2], t[2], 0, 0, 0, 1);
+    rig.updateMatrixWorld(true);
+    shadow.position.set(at[0], 0.05, at[2]);
+  }
+
   function render() {
     if (dirty) upload();
+    hold();
     model.updateReflection(camera);
     renderer.render(scene, camera);
   }

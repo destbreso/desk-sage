@@ -916,8 +916,8 @@
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    // its local matrix is the whole transform: the root sits at the origin, and a parent's forced update
-    // would overwrite a matrixWorld set by hand
+    // drawn where the mirror puts it, in the world; its local matrix is that place as seen from the root, so a parent's
+    // update (the root moved, as the emulator's gestures move it) puts it back in the same place
     const reflection = mesh(imagePlane.geometry, reflMat);
     reflection.matrixAutoUpdate = false;
     reflection.frustumCulled = false;
@@ -927,7 +927,7 @@
       reflMat.uniforms.uGain.value = REFLECT * k;
       reflection.visible = k > 0.01;
     }
-    const R = new THREE.Matrix4(), n = V(0, 0, 0), p0 = V(0, 0, 0), nm = new THREE.Matrix3();
+    const R = new THREE.Matrix4(), rootInv = new THREE.Matrix4(), n = V(0, 0, 0), p0 = V(0, 0, 0), nm = new THREE.Matrix3();
     function updateReflection(camera) {
       lowerHalf.updateMatrixWorld(true);
       imagePlane.updateMatrixWorld(true);
@@ -941,8 +941,8 @@
         -2 * n.z * n.x, -2 * n.z * n.y, 1 - 2 * n.z * n.z, 2 * d * n.z,
         0, 0, 0, 1,
       );
-      reflection.matrix.multiplyMatrices(R, imagePlane.matrixWorld);
-      reflection.matrixWorld.copy(reflection.matrix);
+      reflection.matrixWorld.multiplyMatrices(R, imagePlane.matrixWorld);
+      reflection.matrix.copy(rootInv.copy(root.matrixWorld).invert()).multiply(reflection.matrixWorld);
       reflMat.uniforms.uInv.value.copy(lowerHalf.matrixWorld).invert();
       reflMat.uniforms.uCam.value.copy(camera.position);
     }
@@ -954,7 +954,7 @@
       reflMat.uniforms.uLight.value = lit.r;
     }
     function reflectionCentre(out) {
-      return out.set(0, 0, 0).applyMatrix4(reflection.matrix);
+      return out.set(0, 0, 0).applyMatrix4(reflection.matrixWorld);
     }
 
     // ---------- the levels ----------

@@ -97,6 +97,12 @@
   .device canvas { display: block; }
   .device::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 16%; background: linear-gradient(rgb(7 9 13 / 0), var(--board)); pointer-events: none; }
   .device-wrap .reset { position: absolute; right: 8px; top: 8px; }
+  /* the hand: gestures that move the cube, over the top left of either view */
+  .gestures { position: absolute; left: 8px; top: 8px; right: 112px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; pointer-events: none; z-index: 1; }
+  .gestures > * { pointer-events: auto; }
+  .gestures span { margin-right: 4px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--n500); }
+  .gestures button { height: 24px; padding: 0 8px; font-size: 10.5px; }
+  .gestures button:disabled { opacity: 0.45; cursor: default; }
   .device-note { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--n500); padding: 24px; margin: 0; pointer-events: none; }
   .device-note[hidden] { display: none; }
 
@@ -160,7 +166,7 @@
 
   /* the captures (?capture): the device alone, the whole window */
   body.capture { overflow: hidden; }
-  body.capture .topbar, body.capture .dock, body.capture .side, body.capture #realistic > :not(.device) { display: none !important; }
+  body.capture .topbar, body.capture .dock, body.capture .side, body.capture .gestures, body.capture #realistic > :not(.device) { display: none !important; }
   body.capture .work, body.capture .stage-col, body.capture .stage { display: block; padding: 0; margin: 0; }
   body.capture #realistic { position: static; margin: 0; }
   body.capture .device { position: fixed; inset: 0; width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
@@ -202,6 +208,7 @@
         <button type="button" class="reset" id="home">Reset view</button>
         <p class="tip">Drag to turn it, scroll to zoom. A click is a tap.</p>
       </div>
+      <div class="gestures" id="gestures" role="group" aria-label="Move the cube"><span>Move it</span></div>
     </div>
     <div class="dock glass">
       <p class="linkline" id="linkline"><span id="linktext"></span><button type="button" id="skip" hidden title="Moves the board's clock ahead by the time left. The board itself always waits.">Skip the wait</button></p>

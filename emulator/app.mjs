@@ -10,6 +10,7 @@ import { W, H } from './vec.mjs';
 import { prepare, prepared } from './packed.mjs';
 import { attach, renderHelp } from './commands.mjs';
 import { drawFront } from './front.mjs';
+import { Hand, GESTURES } from './gestures.mjs';
 
 const CLICK_JOLT = 1.0;                  // g: a knock on the glass, well over the board's default threshold of 0.35
 const HEARTBEAT_EVERY_MS = 15000;        // tools/buddy_bridge.py's HEARTBEAT_EVERY, for the stand-in bridge
@@ -90,6 +91,8 @@ function boot(art, name) {
   clearTimeout(timer);
   bootAt = performance.now(); skew = 0; vnow = 0;
   board = new Board({ say: said, push: present, backlight, inflate: prepared, millis: () => Math.floor(clock()), micros: () => performance.now() * 1000 });
+  hand.g = null;
+  board.feel = ms => hand.reading(ms);                  // its motion sensor feels what the hand does, a sample a millisecond
   artName = name;
   if (!board.setup(art)) noDrawings();
   setStatus();
@@ -191,7 +194,7 @@ function storeMode(m) { try { localStorage.setItem(MODE_KEY, m); } catch { /* a 
 function loadDevice() {
   if (!deviceLoading) {
     deviceLoading = import('./device.mjs')
-      .then(({ createDevice }) => createDevice($('device'), { source: lcd.canvas, onTap: tap, capture: CAPTURE }))
+      .then(({ createDevice }) => createDevice($('device'), { source: lcd.canvas, onTap: tap, capture: CAPTURE, pose: () => hand.pose(clock()) }))
       .then(d => { device = d; d.backlight(lastBacklight); $('device-note').hidden = true; if (mode === 'realistic') d.show(); return d; })
       .catch(e => {
         deviceLoading = null;
@@ -216,6 +219,29 @@ $('home').addEventListener('click', () => device && device.home());
 
 // ---- input ----
 function tap() { board.sample(CLICK_JOLT); }
+// a hand moving the cube: the 3D device (or, in Simple, the board) moves with it, and the board feels it
+const hand = new Hand(), gestureButtons = [];
+function gesture(name) {
+  const now = Math.floor(clock());
+  if (!board || hand.busy(now) || !hand.start(name, now)) return false;
+  log(`you ${GESTURES[name].did}`, 'note');
+  moving();
+  return true;
+}
+function moving() {
+  const now = clock(), busy = hand.busy(now), p = hand.pose(now), c = p.pivot;
+  for (const b of gestureButtons) b.disabled = busy;
+  const f = $('front');
+  f.style.transformOrigin = !c ? '' : `${c[0] < 0 ? 'left' : c[0] > 0 ? 'right' : 'center'} ${c[0] || c[2] ? 'bottom' : 'center'}`;
+  f.style.transform = busy ? `perspective(900px) translateX(${(p.x || 0) * 3}px) rotateY(${-(p.ry || 0)}deg) rotateX(${-(p.rx || 0)}deg) rotate(${-(p.rz || 0)}deg)` : '';
+  if (busy && !CAPTURE) requestAnimationFrame(moving);
+}
+for (const [name, g] of Object.entries(GESTURES)) {
+  const b = Object.assign(document.createElement('button'), { type: 'button', textContent: g.label });
+  b.addEventListener('click', () => gesture(name));
+  gestureButtons.push(b);
+  $('gestures').append(b);
+}
 $('front').addEventListener('pointerdown', e => { if (e.button === 0) tap(); });
 for (const id of ['front', 'device'])
   $(id).addEventListener('keydown', e => { if (e.target === $(id) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) tap(); } });
@@ -261,6 +287,7 @@ function setStatus() {
   return k;
 }
 let slowest = 0, slowestAt = 0;
+const body = m => [m.lean, m.pitch, m.turn, m.slide].some(v => Math.abs(v) >= 0.5) ? `leans ${m.lean.toFixed(0)}°, pitch ${m.pitch.toFixed(0)}°, turned ${m.turn.toFixed(0)}°, rolled ${m.slide.toFixed(0)} px` : 'upright, still';
 function readouts() {
   if (!board) return;
   const s = board.state(), now = performance.now(), k = setStatus();
@@ -274,7 +301,7 @@ function readouts() {
     ['queued', s.pending || '-'], ['fps', s.fps.toFixed(1) + (view ? `, the 3D view ${view.fps.toFixed(0)}` : '')], ['draw_ms', `${slowest.toFixed(2)} on this machine (the board's own is only measured on the board)`],
     ['backlight', `${s.backlight} / 255`], ['colour', `<span class="swatch" style="background:${hex}"></span>${hex}`],
     ['overlay', `working ${s.overlay[0]}, waiting ${s.overlay[1]}, unseen ${s.overlay[2]}`],
-    ['clock', clock], ['taps', String(s.taps)], ['clips', s.clips.length ? `${s.clips.length} / 32: ${s.clips.map(c => c.name + (c.tap ? ' (tap)' : '')).join(', ')}` : 'none'],
+    ['clock', clock], ['taps', String(s.taps)], ['body', body(board.mo)], ['clips', s.clips.length ? `${s.clips.length} / 32: ${s.clips.map(c => c.name + (c.tap ? ' (tap)' : '')).join(', ')}` : 'none'],
   ];
   $('readouts').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'colour' ? v : escape(v)}</dd>`).join('');
   const p = $('problems');
@@ -289,7 +316,7 @@ window.__emu = {
   get board() { return board; },
   get realistic() { return device; },
   state: () => board ? { ...board.state(), linked, page, view: mode, link: linkState(board.state()).short, standIn: !!standIn, hasBridge } : null,
-  tap, setMode, ready: () => loadDevice(),
+  tap, setMode, ready: () => loadDevice(), gesture,
   send(line) { board.receive(line + '\n'); },
   advance(ms) { for (const end = vnow + ms; vnow < end;) { vnow += 2; board.loop(); } },     // ?capture: the board's loop, 2 ms a pass
   still: v => device.still(v),

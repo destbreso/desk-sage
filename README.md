@@ -23,6 +23,7 @@ The live demo is the board's emulator, served from this repository on GitHub Pag
 
 - Drag to turn the device. Scroll to zoom.
 - Click the glass. That's a tap, and Sage answers it.
+- Move it with the buttons above it. Tilt it, tip it, slide it, shake it or spin it, and Sage keeps its balance, rolls, gets dizzy or falls apart into glyphs, the way it does on my desk.
 - Type a command in the Serial box, like `e holo_tests`. The Commands button lists every one.
 - Switch to Simple to see the bare board from the front.
 
@@ -55,6 +56,7 @@ python3 -m http.server
 Then open http://127.0.0.1:8000/emulator/. That's the board in a web page, playing the same frames the real one will play. Here's what you can try:
 
 - Click the board. That's a tap.
+- Move it with the buttons above it: tilt it, slide it, shake it or spin it.
 - Switch between Simple and Realistic at the top. Simple is the bare board seen from the front. Realistic is the whole device in 3D, and you can turn it with your mouse.
 - Type a command in the Serial box, like `e holo_tests` or `s working`. The Commands button lists every one, with an example.
 

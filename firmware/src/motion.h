@@ -1,0 +1,148 @@
+// How the cube moves, from the motion sensor's samples (about 1000 a second): which way is up, its body's balance on
+// its treads (sheets 19 to 23), its roll across the cube's floor, and the shakes, moves and spins it reports. Plain C++
+// with no hardware: main.cpp's imuTask feeds it, tools/motion_check.cpp runs it on the Mac, and the emulator
+// (emulator/motion.mjs) mirrors it line for line.
+#pragma once
+#include <math.h>
+#include <stdint.h>
+
+namespace motion {
+
+// Up at rest on this board is 0, 0.35, 0.94 in the sensor's axes, as a unit vector; the sensor's x points to the left
+// of the screen.
+constexpr float REST_Y = 0.35f / 1.0030f, REST_Z = 0.94f / 1.0030f;
+constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
+constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
+constexpr float LEVEL_DEG = 3;          // a desk a little off level, or the sensor a little off square, is not a tilt
+constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
+
+struct Motion {
+  // Which way is up, in the sensor's axes (at rest the accelerometer reads 1 g upward): carried through a move by the
+  // gyroscope and drawn toward what the accelerometer reads when that is about 1 g (a complementary filter), so a tilt
+  // reads steady while the cube moves. lin is the rest of the acceleration (the move itself), in g; spin how fast it
+  // turns, in degrees a second.
+  float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
+  // Its body on the cube's floor (sheet 19). Its wheels roll free: the cube pushed, it stays behind; stopped, it rolls
+  // on, as far as the speed it had (to the edge of the screen and no further), then brakes and drives back to the
+  // middle, and on a tilted floor it rolls a little downhill. Its body is a damped pendulum on its treads that keeps
+  // upright against the cube's tilt and lags only what its wheels do not take: rolling free it stays upright, braking
+  // it tips. slide in pixels and lean in degrees as drawn (right and top to the right positive); the rates in degrees a
+  // second.
+  float lean = 0, leanRate = 0, slide = 0;
+  // Forward and back (sheet 21): the same pendulum on the other axis, toward you positive; it does not roll that way.
+  float pitch = 0, pitchRate = 0;
+  // Spun on the desk (sheet 23): the cube turns under its treads and its body stays behind, turned against the spin
+  // the faster it spins, and swings back to face you when it stops; degrees as the figure's yaw (positive: its face to
+  // your right). Spun by hand it turns in pushes, so how far it turned is summed across them (spinSoFar) and forgotten
+  // slowly (60 degrees a second while it is still): three quarters of a turn are reported once the spinning stops.
+  float turn = 0, turnRate = 0, spinSoFar = 0;
+  // Reported, each set here and cleared by whoever reads it:
+  // a shake: moved hard (the move over 0.3 g or a turn over 200 degrees a second, with no lull longer than a third of
+  // a second) for three whole seconds, at once ("shake 3.0") and not again until it has been calm for two seconds;
+  // for one to three seconds, when it stops, with how long ("shake 1.8");
+  bool shakePending = false; float shakeSecs = 0;
+  // moved, short of a shake (slid, tilted, lifted, nudged), once it has settled, with how hard: the strongest move in g,
+  // a turn counting a g for every 300 degrees a second. A tap is over in a few milliseconds; a move lasts a tenth of a
+  // second or more;
+  bool movedPending = false; float movedPeak = 0;
+  // spun three quarters of a turn or more, with how many turns.
+  bool spunPending = false; float spunTurns = 0;
+  // For taps: whether it shakes, and whether it was at rest until this sample (read before this sample, which carries
+  // a tap's own jolt): one being held, tilted or slid jolts too, and is not tapped.
+  bool shaking = false, calm = true;
+
+  // one sample: the accelerometer in g, the gyroscope in degrees a second, the time since the last sample in seconds
+  // and the clock in milliseconds
+  void step(float x, float y, float z, float gx, float gy, float gz, float dt, uint32_t ms) {
+    float mag = sqrtf(x * x + y * y + z * z);
+    if (mag > 0.2f) {
+      if (first) { dx = fx = sx = x / mag; dy = fy = sy = y / mag; dz = fz = sz = z / mag; first = false; }
+      // At rest the gyroscope reads only its bias, which drifts with warmth. Rest is told by the accelerometer alone
+      // (its direction holding still), never by the gyroscope against a bias it may have wrong: judged that way, a
+      // bias off by 8 degrees a second was never learned again, and every tap read as the cube turning.
+      fx += (x / mag - fx) * 0.05f; fy += (y / mag - fy) * 0.05f; fz += (z / mag - fz) * 0.05f;
+      sx += (x / mag - sx) * 0.005f; sy += (y / mag - sy) * 0.005f; sz += (z / mag - sz) * 0.005f;
+      bool steady = fabsf(mag - 1) < 0.03f && fabsf(fx - sx) + fabsf(fy - sy) + fabsf(fz - sz) < 0.01f;
+      if (!steady) steadySince = 0; else if (!steadySince) steadySince = ms;
+      if (steadySince && ms - steadySince > 200) {
+        float k = learned < 1000 ? 0.02f : 0.002f;               // the first second at rest learns it fast
+        bx += (gx - bx) * k; by += (gy - by) * k; bz += (gz - bz) * k; learned++;
+      }
+      const float rad = 0.0174533f;
+      float wx = (gx - bx) * rad, wy = (gy - by) * rad, wz = (gz - bz) * rad;
+      float nx = dx - (wy * dz - wz * dy) * dt, ny = dy - (wz * dx - wx * dz) * dt, nz = dz - (wx * dy - wy * dx) * dt;
+      float trust = fabsf(mag - 1) < 0.1f ? 0.02f : 0.002f;    // at about 1000 samples a second: 50 ms, or 0.5 s mid-move
+      nx += (x / mag - nx) * trust; ny += (y / mag - ny) * trust; nz += (z / mag - nz) * trust;
+      float n = sqrtf(nx * nx + ny * ny + nz * nz); dx = nx / n; dy = ny / n; dz = nz / n;
+      upX = dx; upY = dy; upZ = dz; linX = x - dx; linY = y - dy; linZ = z - dz;
+      spin = sqrtf(wx * wx + wy * wy + wz * wz) / rad;
+      float tilt = atan2f(dx, dy * REST_Y + dz * REST_Z) * 57.29578f, push = -(x - dx);
+      tilt = tilt > LEVEL_DEG ? tilt - LEVEL_DEG : tilt < -LEVEL_DEG ? tilt + LEVEL_DEG : 0;
+      float sacc = -ROLL_PX * push + ROLL_PX * ROLL_DOWNHILL * sinf(tilt * 0.01745329f) - ROLL_DRAG * sv - ROLL_HOME * sp;
+      sv += sacc * dt; sp += sv * dt;
+      if (sp > ROLL_MAX) { sp = ROLL_MAX; if (sv > 0) sv = 0; } else if (sp < -ROLL_MAX) { sp = -ROLL_MAX; if (sv < 0) sv = 0; }
+      slide = sp;
+      float base = push + sacc / ROLL_PX;                       // what its base does, in g, beyond rolling free
+      const float w0 = 2 * 3.14159265f * SWAY_HZ;
+      thv += (-w0 * w0 * (th + tilt + PUSH_DEG * base) - 2 * SWAY_DAMP * w0 * thv) * dt;
+      th += thv * dt;
+      if (th > LEAN_MAX) { th = LEAN_MAX; if (thv > 0) thv = 0; } else if (th < -LEAN_MAX) { th = -LEAN_MAX; if (thv < 0) thv = 0; }
+      lean = th; leanRate = thv;
+      // forward and back: toward you is (0, -REST_Z, REST_Y) in the sensor's axes
+      float fwd = -dy * REST_Z + dz * REST_Y, tiltP = atan2f(fwd, dy * REST_Y + dz * REST_Z) * 57.29578f;
+      tiltP = tiltP > LEVEL_DEG ? tiltP - LEVEL_DEG : tiltP < -LEVEL_DEG ? tiltP + LEVEL_DEG : 0;
+      float pushP = -(y - dy) * REST_Z + (z - dz) * REST_Y;
+      phv += (-w0 * w0 * (ph + tiltP + PUSH_DEG * pushP) - 2 * SWAY_DAMP * w0 * phv) * dt;
+      ph += phv * dt;
+      if (ph > LEAN_MAX) { ph = LEAN_MAX; if (phv > 0) phv = 0; } else if (ph < -LEAN_MAX) { ph = -LEAN_MAX; if (phv < 0) phv = 0; }
+      pitch = ph; pitchRate = phv;
+      // spun about the vertical: the turn along up, counterclockwise seen from above positive
+      yawRate = (wx * dx + wy * dy + wz * dz) / rad;
+      yhv += (-w0 * w0 * (yh + TURN_PER_DPS * yawRate) - 2 * SWAY_DAMP * w0 * yhv) * dt;
+      yh += yhv * dt;
+      if (yh > TURN_MAX) { yh = TURN_MAX; if (yhv > 0) yhv = 0; } else if (yh < -TURN_MAX) { yh = -TURN_MAX; if (yhv < 0) yhv = 0; }
+      turn = yh; turnRate = yhv;
+    }
+    float linMag = sqrtf(linX * linX + linY * linY + linZ * linZ);
+    bool hard = linMag > 0.3f || spin > 200;
+    if (hard) lastHard = ms;
+    if (ms - lastHard > 330) {
+      uint32_t lasted = shakeStart ? lastHard - shakeStart : 0;
+      if (lasted >= 1000 && lasted < 3000 && !shakeSaid) { shakeSecs = lasted / 1000.f; shakePending = true; }
+      shakeStart = 0;
+    } else if (!shakeStart) shakeStart = ms;
+    if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
+    if (shakePending) moveShook = true;
+    float strength = fmaxf(linMag, spin / 300);
+    if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; moveSpin = 0; } if (strength > movePeak) movePeak = strength; }
+    if (moveStart) moveSpin += fabsf(yawRate) * dt;
+    if (fabsf(yawRate) > 60) { spinSum += fabsf(yawRate) * dt; lastSpin = ms; }
+    else if (spinSum > 0 && ms - lastSpin > 300) spinSum = fmaxf(0, spinSum - 60 * dt);
+    if (spinSum >= 270 && ms - lastSpin > 600) { spunTurns = spinSum / 360; spunPending = true; spinSum = 0; }
+    spinSoFar = spinSum;
+    if (moveStart && ms - lastMove > 500) {
+      // a move that was mostly a spin is the spin's, not a move of its own
+      if (lastMove - moveStart >= 100 && !moveShook && moveSpin < 90) { movedPeak = movePeak; movedPending = true; }
+      moveStart = 0;
+    }
+    if (ms - lastHard > 2000) shakeSaid = false;
+    shaking = shakeStart && ms - shakeStart > 300;
+    calm = (int32_t)(ms - calmSince) >= 0;
+    if (linMag > 0.05f || spin > 15) calmSince = ms + 150;
+  }
+
+ private:
+  bool first = true;
+  float dx = 0, dy = 0, dz = 1, bx = 0, by = 0, bz = 0;          // up, and the gyroscope's bias at rest
+  float fx = 0, fy = 0, fz = 1, sx = 0, sy = 0, sz = 1;          // the accelerometer's direction, smoothed fast and slow
+  uint32_t steadySince = 0, learned = 0;                          // at rest since, and how long the bias has been learned
+  uint32_t moveStart = 0, lastMove = 0; float movePeak = 0; bool moveShook = false;
+  float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
+  float ph = 0, phv = 0;                                          // and the one forward and back
+  float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0, spinSum = 0;  // its turn, the spin, how far the cube turned
+  uint32_t lastSpin = 0;
+  float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
+  uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
+};
+
+}  // namespace motion
