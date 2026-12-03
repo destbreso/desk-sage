@@ -15,6 +15,7 @@ import { Sprite, color565 } from './lgfx.mjs';
 export const LOOP = 0, TRANS = 1, EVENT = 2;
 export const MAX_MOODS = 12, MAX_SRC = 33, MAX_SEQ = 750 + MAX_SRC - 1;     // source 0 is the flash art, the rest are clips
 export const ESCALATE_MS = 45000, LONGHAUL_MS = 10 * 60 * 1000;
+export const WOKEN_MS = 5 * 60 * 1000;          // offline, woken by a touch: awake this long, night or not
 export const BL_DAY = 255, BL_NIGHT = 70;
 export const HOST_TIMEOUT_MS = 60000, OFFLINE_MARK_AFTER_MS = 8000;
 export const NIGHT_FROM = 0, NIGHT_UNTIL = 8;
@@ -60,7 +61,7 @@ export class Board {
     this.target = 0; this.curMood = 0; this.curSeq = 0; this.pendingEvent = -1;
     this.moodAfter = -1;                                       // a mood asked for while an act waits that has none drawn for it: it follows the act
     this.pendingThen = -1; this.follow = -1;                   // an act that goes on at once from the pending one, and from the one playing
-    this.seqStart = 0; this.loopSince = 0; this.loopMood = -1; this.nextFidget = 0; this.lastFrame = -1; this.fps = 0;
+    this.seqStart = 0; this.loopSince = 0; this.loopMood = -1; this.wokenAt = 0; this.nextFidget = 0; this.lastFrame = -1; this.fps = 0;
     this.lastTapAct = ''; this.lastFidgetAct = '';
     this.demo = false; this.demoStep = -1; this.demoMood = -1; this.demoAct = -1; this.demoNext = 0;
     // body colour: Tangerine, fading toward its goal
@@ -344,7 +345,8 @@ export class Board {
     if (this.clockBase < 0) return false;
     return this.nightHour(Math.floor(((this.clockBase + Math.floor((now - this.clockAt) / 1000)) % 86400) / 3600));
   }
-  asleep(now) { return this.nightNow(now) || this.A.moodName[this.target] === 'night'; }   // it notices neither the bridge going nor coming back
+  woke(now) { return this.wokenAt && now - this.wokenAt <= WOKEN_MS; }   // offline: a touch woke it a while ago
+  asleep(now) { return (this.nightNow(now) && !this.woke(now)) || this.A.moodName[this.target] === 'night'; }   // it notices neither the bridge going nor coming back
   heardFromHost() {
     const was = this.offline, back = this.offline && this.hostSeen;     // it had the bridge before, and lost it
     this.lastHost = this.millis();
@@ -361,7 +363,7 @@ export class Board {
       if (!this.demo && !this.asleep(now)) this.playEvent('glyph_dissolve', this.eventIndex('glyph_form'));
     }
     if (!this.offline || this.demo) return;
-    const want = this.moodIndex(this.nightNow(now) ? 'night' : 'idle');
+    const want = this.moodIndex(this.nightNow(now) && !this.woke(now) ? 'night' : 'idle');
     if (want >= 0 && this.target !== want && this.pendingEvent < 0 && this.A.kind[this.curSeq] === LOOP) this.setTarget(want);
   }
   offlineMark(now) { return this.offline && !this.demo && now > OFFLINE_MARK_AFTER_MS; }
@@ -573,7 +575,7 @@ export class Board {
     if (this.tapPending) {
       this.tapPending = false;
       this.say('tap');                                         // the bridge decides what a tap means, and its mind what plays
-      if (this.offline) this.playEvent('tap');                 // on its own, it answers itself
+      if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }    // on its own, it answers itself, and is awake a while
     }
     const now = this.millis();                                 // read after the tap: an act started this pass must not look old
     this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.backlight(now);

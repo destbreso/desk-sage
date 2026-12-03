@@ -858,6 +858,24 @@ class MindPath(BridgeTest):
             self.b.board_line("shake 3.0")
         self.assertIn("e glyph_dissolve", self.b.dev.sent)
 
+    def test_moved_while_asleep_tells_the_mind_it_was_asleep_and_wakes_it(self):
+        self.clock.advance(bridge.AWAY_SLEEP + 1)               # nobody around: asleep by day
+        self.assertEqual(self.mood(), "night")
+        self.b.board_line("moved 0.45")
+        self.assertEqual(self.b.mind.told[-1], ("moved", {"strength": 0.45, "battery": None, "mood": "night"}))
+        self.assertEqual(self.mood(), "idle")                   # awake now
+
+    def test_a_tap_while_asleep_tells_the_mind_it_was_asleep(self):
+        self.clock.advance(bridge.AWAY_SLEEP + 1)
+        self.b.tapped()
+        self.assertEqual(self.b.mind.told[-1][1]["mood"], "night")
+        self.assertEqual(self.mood(), "idle")
+
+    def test_a_shake_while_asleep_tells_the_mind_it_was_asleep(self):
+        self.clock.advance(bridge.AWAY_SLEEP + 1)
+        self.b.board_line("shake 1.5")
+        self.assertEqual(self.b.mind.told[-1][1]["mood"], "night")
+
     def test_a_tap_is_told_with_its_battery(self):
         self.b.set_usage({"five_hour": {"used_percentage": 80, "resets_at": NOON + 3600}})
         self.b.tapped()

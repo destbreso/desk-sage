@@ -36,8 +36,8 @@
 //   w <ssid>\t<password>\t<token>\t<tz>   save Wi-Fi details (USB only; tools/wifi_setup.py
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
-// The board prints "tap" when the glass is tapped, and "shake <seconds>" when it has been moved hard for one to three
-// seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
+// The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard), and
+// "shake <seconds>" when it has been moved hard for one to three seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
 // twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
 // seconds the rain's dissolve and form. Moved or
 // tilted, Sage's body leans on its treads (sheet 19), drawn by the board itself whether the bridge is there or not.
@@ -593,9 +593,17 @@ constexpr float LEVEL_DEG = 3;          // a desk a little off level, or the sen
 // for one to three seconds, said when it stops, with how long ("shake 1.8"). No taps while it shakes.
 static volatile bool shakePending = false;
 static volatile float shakeSecs = 0;
+// Moved, short of a shake (slid, tilted, lifted, nudged): said once it has settled, with how hard ("moved 0.42": the
+// strongest move in g, a turn counting a g for every 300 degrees a second), so any disturbance can wake it. A tap is
+// over in a few milliseconds and is said as a tap; a move lasts at least a tenth of a second.
+static volatile bool movedPending = false;
+static volatile float movedPeak = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
   float dx = 0, dy = 0, dz = 1, bx = 0, by = 0, bz = 0;          // up, and the gyroscope's bias at rest
+  float fx = 0, fy = 0, fz = 1, sx = 0, sy = 0, sz = 1;          // the accelerometer's direction, smoothed fast and slow
+  uint32_t steadySince = 0, learned = 0;                          // at rest since, and how long the bias has been learned
+  uint32_t moveStart = 0, lastMove = 0; float movePeak = 0; bool moveShook = false;
   bool first = true;
   float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
@@ -608,9 +616,19 @@ static void imuTask(void*) {
       float mag = sqrtf(x * x + y * y + z * z), jolt = fabsf(mag - avg);
       uint32_t t = micros(); float dt = (t - lastT) * 1e-6f; lastT = t; if (dt > 0.05f) dt = 0.05f;
       if (mag > 0.2f) {
-        if (first) { dx = x / mag; dy = y / mag; dz = z / mag; first = false; }
-        float still = fabsf(mag - 1) < 0.03f && fabsf(gx - bx) + fabsf(gy - by) + fabsf(gz - bz) < 6;
-        if (still) { bx += (gx - bx) * 0.002f; by += (gy - by) * 0.002f; bz += (gz - bz) * 0.002f; }
+        if (first) { dx = fx = sx = x / mag; dy = fy = sy = y / mag; dz = fz = sz = z / mag; first = false; }
+        // At rest the gyroscope reads only its bias, which drifts with warmth. Rest is told by the accelerometer alone
+        // (its direction holding still), never by the gyroscope against a bias it may have wrong: judged that way, a
+        // bias off by 8 degrees a second was never learned again, and every tap read as the cube turning.
+        fx += (x / mag - fx) * 0.05f; fy += (y / mag - fy) * 0.05f; fz += (z / mag - fz) * 0.05f;
+        sx += (x / mag - sx) * 0.005f; sy += (y / mag - sy) * 0.005f; sz += (z / mag - sz) * 0.005f;
+        uint32_t at = millis();
+        bool steady = fabsf(mag - 1) < 0.03f && fabsf(fx - sx) + fabsf(fy - sy) + fabsf(fz - sz) < 0.01f;
+        if (!steady) steadySince = 0; else if (!steadySince) steadySince = at;
+        if (steadySince && at - steadySince > 200) {
+          float k = learned < 1000 ? 0.02f : 0.002f;               // the first second at rest learns it fast
+          bx += (gx - bx) * k; by += (gy - by) * k; bz += (gz - bz) * k; learned++;
+        }
         const float rad = 0.0174533f;
         float wx = (gx - bx) * rad, wy = (gy - by) * rad, wz = (gz - bz) * rad;
         float nx = dx - (wy * dz - wz * dy) * dt, ny = dy - (wz * dx - wx * dz) * dt, nz = dz - (wx * dy - wy * dx) * dt;
@@ -641,12 +659,19 @@ static void imuTask(void*) {
         shakeStart = 0;
       } else if (!shakeStart) shakeStart = ms;
       if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
+      if (shakePending) moveShook = true;
+      float strength = fmaxf(sqrtf(linX * linX + linY * linY + linZ * linZ), spin / 300);
+      if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; } if (strength > movePeak) movePeak = strength; }
+      if (moveStart && ms - lastMove > 500) {
+        if (lastMove - moveStart >= 100 && !moveShook) { movedPeak = movePeak; movedPending = true; }
+        moveStart = 0;
+      }
       if (ms - lastHard > 2000) shakeSaid = false;
       bool shaking = shakeStart && ms - shakeStart > 300;
       // a tap is a jolt to a cube that was at rest until then: one being held, tilted or slid jolts too, and is not
       // tapped (whether it was at rest is read before this sample, which carries the tap's own jolt)
       bool calm = (int32_t)(ms - calmSince) >= 0;
-      if (sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.05f || spin > 10) calmSince = ms + 150;
+      if (sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.05f || spin > 15) calmSince = ms + 150;
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
@@ -688,7 +713,9 @@ static bool nightNow(uint32_t now) {
   return nightHour(((clockBase + (now - clockAt) / 1000) % 86400) / 3600);
 }
 // asleep, or about to be: it notices neither the bridge going nor its coming back
-static bool asleep(uint32_t now) { return nightNow(now) || A.moodName[target] == "night"; }
+static uint32_t wokenAt = 0;                   // offline: when a touch or a move last woke it; awake a while after
+constexpr uint32_t WOKEN_MS = 5UL * 60 * 1000;
+static bool asleep(uint32_t now) { return (nightNow(now) && (!wokenAt || now - wokenAt > WOKEN_MS)) || A.moodName[target] == "night"; }
 static void heardFromHost() {
   bool was = offline, back = offline && hostSeen;   // it had the bridge before, and lost it
   lastHost = millis();
@@ -705,7 +732,7 @@ static void runOffline(uint32_t now) {
     if (!demo && !asleep(now)) playEvent("glyph_dissolve", eventIndex("glyph_form"));
   }
   if (!offline || demo) return;
-  int want = moodIndex(nightNow(now) ? "night" : "idle");
+  int want = moodIndex(nightNow(now) && (!wokenAt || now - wokenAt > WOKEN_MS) ? "night" : "idle");
   if (want >= 0 && target != want && pendingEvent < 0 && A.kind[curSeq] == LOOP) setTarget(want);
 }
 static bool offlineMark(uint32_t now) { return offline && !demo && now > OFFLINE_MARK_AFTER_MS; }
@@ -1151,13 +1178,23 @@ void loop() {
   if (tapPending) {
     tapPending = false;
     say("tap");                                    // the bridge decides what a tap means, and its mind what plays
-    if (offline) playEvent("tap");                 // on its own, it answers itself
+    if (offline) { wokenAt = millis(); playEvent("tap"); }    // on its own, it answers itself, and is awake a while
   }
   if (shakePending) {
     shakePending = false;
     float secs = shakeSecs;
     say("shake %.1f", secs);                       // the bridge's mind decides: dizzy, loosened into glyphs, or cross
-    if (offline) playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy");
+    if (offline) { wokenAt = millis(); playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy"); }
+  }
+  if (movedPending) {
+    movedPending = false;
+    float g = movedPeak;
+    say("moved %.2f", g);                          // the bridge's mind decides; asleep, it wakes, crosser the harder
+    if (offline) {
+      bool was = asleep(millis());
+      wokenAt = millis();
+      if (was) playEvent(g < 0.3f ? "cam_wake" : g < 0.7f ? "tap_dizzy" : "sulk");
+    }
   }
   uint32_t now = millis();                         // read after the tap: an act started this pass must not look old
   runDemo(now);

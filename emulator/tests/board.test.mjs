@@ -5,7 +5,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Board, ESCALATE_MS, LONGHAUL_MS, HOST_TIMEOUT_MS, BL_NIGHT, MAX_SRC } from '../board.mjs';
+import { Board, ESCALATE_MS, LONGHAUL_MS, HOST_TIMEOUT_MS, BL_NIGHT, MAX_SRC, WOKEN_MS } from '../board.mjs';
 import { encode, solid, solidOps, clip, sageLike } from './fixture.mjs';
 import { inflate } from '../inflate-node.mjs';
 
@@ -179,6 +179,19 @@ describe('on its own, over time', () => {
     m.cmd('h 7100');                                           // 01:58
     m.run(HOST_TIMEOUT_MS + 2000, 20);
     assert.equal(m.b.state().target, 'night');
+  });
+
+  test('offline at night, a tap wakes it, and it stays awake a while before it sleeps again', () => {
+    const m = make(TESTCARD, { draw: false });
+    m.cmd('h 7100');                                           // 01:58
+    m.run(HOST_TIMEOUT_MS + 2000, 20);
+    assert.equal(m.b.state().target, 'night');
+    m.b.sample(0.5); m.run(8000, 20);                          // a tap on the glass, felt, not a command
+    assert.equal(m.b.state().target, 'idle', 'awake after the tap');
+    m.run(WOKEN_MS - 30000, 50);
+    assert.equal(m.b.state().target, 'idle', 'still awake a few minutes on');
+    m.run(60000, 50);
+    assert.equal(m.b.state().target, 'night', 'and asleep again');
   });
 
   test('offline in idle it fidgets every 40 to 90 s; with the bridge there it leaves that to the bridge', () => {

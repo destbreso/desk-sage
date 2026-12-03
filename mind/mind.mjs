@@ -65,6 +65,7 @@ export class Mind {
     if (s.signal === 'busy') return this.react(s.around === false ? 'busy_away' : 'busy', now, s);
     if (s.signal === 'tap') return this.touched(now, s);
     if (s.signal === 'shake') return this.shaken(now, s);
+    if (s.signal === 'moved') return this.moved(now, s);
     const name = Object.keys(REACTIONS).find((n) => (REACTIONS[n].on || []).some((p) => matches(p, s)));
     if (name) return this.react(name, now, s);
     return nothing(`nothing in the table for ${SIGNALS[s.signal]}${s.ok === false ? ' that failed' : ''}${s.busy ? ', with other work going on' : ''}`);
@@ -218,6 +219,19 @@ export class Mind {
     const secs = Number.isFinite(Number(s.seconds)) ? Math.max(0, Number(s.seconds)) : 3;
     if (now < this.crossUntil) return this.react('shaken_cross', now, s);
     return this.spend(now, s, { apart: true, as: 'sulk' }, secs) || this.react(secs >= 3 ? 'shaken' : 'jostled', now, s);
+  }
+
+  /** Slid, tilted or nudged (the board's body already leans and rolls with it). Asleep, any disturbance wakes it,
+   *  crosser the harder (the author): gently it just wakes, harder it wakes dizzy, shoved it wakes cross. Awake, only a
+   *  hard move gets a look. */
+  moved(now, s) {
+    const g = Number.isFinite(Number(s.strength)) ? Math.max(0, Number(s.strength)) : 0.2;
+    if (s.mood === 'night') {
+      if (g >= 0.7) return this.runOut(now, s, 'sulk');
+      return this.react(g >= 0.3 ? 'woken_rough' : 'woken_moved', now, s);
+    }
+    if (g >= 0.5) return this.react('moved_look', now, s);
+    return nothing('moved a little: its body answered');
   }
 
   /** Out of patience: what that looks like, then cross a while (30 to 50 seconds, as on the website), a grudge until a

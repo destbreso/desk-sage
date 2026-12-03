@@ -141,7 +141,7 @@ COMMANDS = [                            # a Bash command Claude ran: (pattern, w
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
 MIND_PROTOCOL = 1
 MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollback", "lint", "big_diff", "done", "compact", "hello",
-                "oops", "waiting", "idle", "busy", "usage", "tap", "shake")
+                "oops", "waiting", "idle", "busy", "usage", "tap", "shake", "moved")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
@@ -423,7 +423,7 @@ class Device:
                     # board rebooted, or it had given up on us (no heartbeat) and gone its own way
                     if "sage ready" in text or text == "resync":
                         self._call(self.on_ready)
-                    elif (text == "tap" or text.startswith("shake") or text.startswith("clip gone ")) and self.on_line:
+                    elif (text == "tap" or text.startswith(("shake", "moved ")) or text.startswith("clip gone ")) and self.on_line:
                         self._call(self.on_line, text)
                     elif text == "err pairing":
                         log.info("the board refused our pairing token: run tools/wifi_setup.py again")
@@ -1179,6 +1179,10 @@ class Buddy:
     def board_line(self, text):
         if text == "tap":
             self.tapped()
+        elif text.startswith("moved "):
+            try: g = float(text[6:])
+            except ValueError: g = 0.2
+            self.moved(max(0.0, min(g, 8.0)))
         elif text == "shake" or text.startswith("shake "):
             try: secs = float(text[6:] or 3)
             except ValueError: secs = 3.0
@@ -1212,18 +1216,32 @@ class Buddy:
             frac = self.usage_frac(now)
         log.info("tap: %s", what)
         self.update()
-        if self.react("tap", battery=None if frac is None else round(1 - frac, 2)) is None:   # a poke: its patience
+        if self.react("tap", mood=mood, battery=None if frac is None else round(1 - frac, 2)) is None:   # a poke: its patience
             self.event("tap")
+
+    def moved(self, g):
+        """The cube was slid, tilted or nudged, short of a shake (g: how hard). It counts as you being there, so asleep it
+        wakes; the mind is told the mood it was in, and wakes it crosser the harder (asleep), or looks at you (awake)."""
+        now = time.time()
+        with self.lock:
+            was = self.mood_locked(now)
+            self.last_active = now
+            frac = self.usage_frac(now)
+        log.info("moved: %.2f g (%s)", g, was)
+        self.update()
+        self.react("moved", mood=was, strength=round(g, 2), battery=None if frac is None else round(1 - frac, 2))
 
     def shaken(self, secs=3.0):
         """You moved the cube hard for one to three seconds or more: the mind chooses (dizzy, loosened into glyphs from
         three seconds, or cross when its patience has run out); with no mind, the board's own answer."""
         now = time.time()
         with self.lock:
+            was = self.mood_locked(now)
             self.last_active = now
             frac = self.usage_frac(now)
-        log.info("shake: %.1f s", secs)
-        if self.react("shake", seconds=round(secs, 1), battery=None if frac is None else round(1 - frac, 2)) is None:
+        log.info("shake: %.1f s (%s)", secs, was)
+        self.update()
+        if self.react("shake", mood=was, seconds=round(secs, 1), battery=None if frac is None else round(1 - frac, 2)) is None:
             self.event("glyph_dissolve" if secs >= 3 else "tap_dizzy")
 
     def sound(self, moment):
@@ -1432,7 +1450,7 @@ class Buddy:
         """Does the art hold this act? Yes when the art is not known: the board then answers for it."""
         return self.acts is None or act in self.acts
 
-    def react(self, signal, **context):
+    def react(self, signal, mood=None, **context):
         """Tell Sage's mind what happened and play the act it chooses (an act in the art, so nothing goes over Wi-Fi).
         The act, "" when it chose none, or None when there is no mind to ask: the caller then does what it did before."""
         if not self.mind_up():
@@ -1440,7 +1458,7 @@ class Buddy:
         if signal not in MIND_SIGNALS:                  # not in the contract (mind/README.md): a bug here
             log.info("mind: %s is not a signal of mind/README.md", signal)
             return None
-        d = self.mind.ask(signal, mood=self.mood(), **context)
+        d = self.mind.ask(signal, mood=mood or self.mood(), **context)
         if d is None:
             return None
         act, why = d.get("play") or "", d.get("why") or ""
