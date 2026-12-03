@@ -11,6 +11,7 @@
 # without the mind and says so in bridge.log; run this again from the checkout's new place.
 # No sounds are installed: Sage's voice is not made yet (docs/ROADMAP.md, Phase 3), so the bridge is silent.
 # Uninstall: tools/install_bridge.sh --uninstall
+# Without the app watcher (no Accessibility permission asked): tools/install_bridge.sh --no-appwatch
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RT="$HOME/.desk-buddy"
@@ -21,6 +22,8 @@ WPLIST="$HOME/Library/LaunchAgents/$WLABEL.plist"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootout "gui/$(id -u)/$WLABEL" 2>/dev/null || true
+APPWATCH=1
+[ "${1:-}" = "--no-appwatch" ] && APPWATCH=0
 if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$PLIST" "$WPLIST"
   echo "Bridge and app watcher removed (runtime left in $RT)."
@@ -77,6 +80,14 @@ cat > "$PLIST" <<EOF
 </dict></plist>
 EOF
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
+
+if [ "$APPWATCH" = 0 ]; then
+  rm -f "$WPLIST"                       # not started at login either; its binary, if any, stays in the runtime
+  sleep 3
+  curl -s -m 2 http://127.0.0.1:47823/status && echo
+  echo "Bridge running, without the app watcher (Chat and Cowork are not watched)."
+  exit 0
+fi
 
 # Build the app watcher. macOS ties its Accessibility permission to the signature. If Claude Switcher's
 # local signing certificate exists (its build.sh makes one), sign with that: every build then keeps the
