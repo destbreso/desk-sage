@@ -43,7 +43,8 @@ It sends a heartbeat ("h", which also carries the time of day) every 15 s; witho
 goes its own way after a minute and shows it is not connected. Session state is kept in
 ~/.desk-buddy/state.json across restarts.
 
-Extras for debugging:  GET /status   POST /cmd  (body: a raw command such as "s done")
+Extras for debugging:  GET /status   POST /cmd  (body: a raw command such as "s done")   POST /nap (asleep now, until
+                       a touch or a move wakes it, or something needs you)
                        GET /play     POST /play (body: an act the art holds, played as the mind's acts are;
                        "tap" or "fidget", for the board to choose one; or a clip: a file in ~/.desk-buddy/clips
                        made by tools/export_frames.py --clip, sent to the board over Wi-Fi first)
@@ -952,6 +953,7 @@ class Buddy:
         self.clips_sent = {}                      # clip name -> file time of the copy the board has
         self.next_idle = time.time() + random.uniform(*IDLE_EVERY)
         self.next_busy = time.time() + random.uniform(*BUSY_EVERY)
+        self.napping = False                      # POST /nap: asleep now, whatever works, until it is woken
         self.started = time.time()                # counts as you being around, until it knows better
         self.load_state()
         self.dev = dev or Device(self.resend, self.board_line, emulator)
@@ -1212,12 +1214,19 @@ class Buddy:
                 what = "marked as read"
             else:
                 what = "a poke"
-            self.last_active = now
+            self.last_active, self.napping = now, False
             frac = self.usage_frac(now)
         log.info("tap: %s", what)
         self.update()
         if self.react("tap", mood=mood, battery=None if frac is None else round(1 - frac, 2)) is None:   # a poke: its patience
             self.event("tap")
+
+    def nap(self):
+        """Asleep now (POST /nap), whatever works, until a touch or a move wakes it or something needs you."""
+        with self.lock:
+            self.napping = True
+        log.info("nap: asleep until woken")
+        self.update()
 
     def moved(self, g):
         """The cube was slid, tilted or nudged, short of a shake (g: how hard). It counts as you being there, so asleep it
@@ -1225,7 +1234,7 @@ class Buddy:
         now = time.time()
         with self.lock:
             was = self.mood_locked(now)
-            self.last_active = now
+            self.last_active, self.napping = now, False
             frac = self.usage_frac(now)
         log.info("moved: %.2f g (%s)", g, was)
         self.update()
@@ -1237,7 +1246,7 @@ class Buddy:
         now = time.time()
         with self.lock:
             was = self.mood_locked(now)
-            self.last_active = now
+            self.last_active, self.napping = now, False
             frac = self.usage_frac(now)
         log.info("shake: %.1f s (%s)", secs, was)
         self.update()
@@ -1327,6 +1336,8 @@ class Buddy:
         if now < self.celebrate_until:
             return "done"                       # a finish just happened: celebrate, then back to base
         base = self.base_locked(now)
+        if self.napping and base != "alert":
+            return "night"                      # told to sleep: until a touch or a move wakes it, or something needs you
         if base != "alert" and self.letters_locked(now):
             return "letter"                     # a VIP wrote: beats everything but "needs you"
         return base
@@ -2062,6 +2073,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             buddy.calendar.refresh_now(); self._reply(200, b"refreshing")
         elif self.path == "/cmd":
             ok = buddy.dev.send(body.decode().strip()); self._reply(200 if ok else 503, b"ok" if ok else b"board not connected")
+        elif self.path == "/nap":                 # asleep now, until a touch or a move wakes it
+            buddy.nap(); self._reply(200, b"ok")
         elif self.path == "/play":                # an act by name (GET /play lists them)
             ok = buddy.play(body.decode())
             if ok is None: self._reply(404, b"no such act (GET /play lists them)")

@@ -876,6 +876,19 @@ class MindPath(BridgeTest):
         self.b.board_line("shake 1.5")
         self.assertEqual(self.b.mind.told[-1][1]["mood"], "night")
 
+    def test_a_nap_sleeps_through_work_until_a_move_wakes_it(self):
+        self.hook("UserPromptSubmit", "a")
+        self.b.nap()
+        self.assertEqual(self.mood(), "night")
+        self.b.board_line("moved 0.2")
+        self.assertEqual(self.b.mind.told[-1][1]["mood"], "night")
+        self.assertEqual(self.mood(), "working")
+
+    def test_a_nap_gives_way_when_something_needs_you(self):
+        self.b.nap()
+        self.hook("PermissionRequest", "a")
+        self.assertEqual(self.mood(), "alert")
+
     def test_a_tap_is_told_with_its_battery(self):
         self.b.set_usage({"five_hour": {"used_percentage": 80, "resets_at": NOON + 3600}})
         self.b.tapped()
