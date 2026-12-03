@@ -20,7 +20,8 @@
 //                     and finished-but-not-looked-at (drawn over the animation)
 //   c <RRGGBB>        body colour (fades over ~1 s); default Tangerine FF7A45
 //   i                 motion sensor stats: peak jolt in the last few seconds, taps seen, threshold
-//   g                 motion: which way is up in the sensor's axes (a unit vector), the acceleration beyond it
+//   g                 motion: which way is up in the sensor's axes (a unit vector), the body's lean in degrees and
+//                     how far it has rolled in pixels, the acceleration beyond it
 //                     (the move, in g) and how fast it turns (degrees a second)
 //   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
@@ -35,8 +36,11 @@
 //   w <ssid>\t<password>\t<token>\t<tz>   save Wi-Fi details (USB only; tools/wifi_setup.py
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
-// The board prints "tap" when the glass is tapped. With the bridge there that is all it does (Sage's mind chooses
-// what plays, so nothing reacts twice); offline it plays one of the art's taps itself, as "e tap" does.
+// The board prints "tap" when the glass is tapped, and "shake <seconds>" when it has been moved hard for one to three
+// seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
+// twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
+// seconds the rain's dissolve and form. Moved or
+// tilted, Sage's body leans on its treads (sheet 19), drawn by the board itself whether the bridge is there or not.
 //
 // The rain at its own moments, when the art holds the acts: glyph_form once the art is loaded after a boot;
 // glyph_dissolve when it decides it is offline, glyph_form straight after it (the dissolve ends where the form
@@ -353,13 +357,22 @@ static void toKept(uint16_t idx) {
   k->idx = idx; k->r = tintR; k->g = tintG; k->b = tintB;
   k->anchored = cv.anchored; k->ax = cv.anchorX; k->ay = cv.anchorY; k->ar = cv.anchorR; k->used = ++keptClock;
 }
+// Where its treads meet the floor in the art, and their outer edges: a rigid body tips over the edge it leans toward.
+constexpr float TREAD_Y = 230, TREAD_LEFT = 85, TREAD_RIGHT = 154;
+static float leanNow = 0, slideNow = 0;            // the lean and the roll the frame being drawn takes
 static void drawFrame(uint8_t src, uint16_t idx) {
   const Src& S = A.srcs[src];
   cv.anchored = false;
   uint32_t o = rd32(S.offsets + 4 * idx), kind = o >> 30;
   const uint8_t* p = S.data + (o & 0x3FFFFFFF);
   const uint8_t* end = S.end;
-  bool keep = keeping && nKept && src == 0 && (kind == 1 ? packed::head(p).kind : kind) == 2;
+  bool leaned = leanNow != 0 || slideNow != 0;
+  // rolled by slideNow, then turned over the edge of its treads it leans toward
+  float r = leanNow * 0.01745329f, c = cosf(r), sn = sinf(r), px = (leanNow > 0 ? TREAD_RIGHT : TREAD_LEFT) + slideNow;
+  float b[6] = {1, 0, 0, 1, 0, 0};
+  if (leaned) { b[0] = c; b[1] = sn; b[2] = -sn; b[3] = c; b[4] = c * (slideNow - px) + sn * TREAD_Y + px; b[5] = sn * (slideNow - px) - c * TREAD_Y + TREAD_Y; }
+  memcpy(cv.base, b, sizeof b); if (cv2) memcpy(cv2->base, b, sizeof b);
+  bool keep = keeping && !leaned && nKept && src == 0 && (kind == 1 ? packed::head(p).kind : kind) == 2;
   if (keep && fromKept(idx)) return;
   if (kind == 1) {
     packed::Head h = packed::head(p);
@@ -467,6 +480,7 @@ static bool playEvent(String n, int then = -1) {
     if (e < 0) e = eventIndex(n + "_" + A.moodName[A.base[target]]);
   }
   if (e < 0) return false;
+  if (then < 0 && n == "glyph_dissolve") then = eventIndex("glyph_form");    // it ends in the rain: it always forms again
   pendingEvent = e; pendingThen = then;
   if (target != A.from[e]) setTarget(A.from[e]); else if (A.kind[curSeq] == LOOP) settle(curMood);
   return true;
@@ -563,10 +577,29 @@ static bool imuInit() {
 // reads steady while the cube moves.
 // lin is the rest of the acceleration (the move itself), in g; spin how fast it turns, in degrees a second.
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
+// Its body on the cube's floor (sheet 19). Its wheels roll free: the cube pushed, it stays behind; stopped, it rolls on,
+// as far as the speed it had (to the edge of the screen and no further), then brakes and drives back to the middle,
+// and on a tilted floor it rolls a little downhill. Its body is a damped pendulum on its treads that keeps upright
+// against the cube's tilt and lags only what its wheels do not take: rolling free it stays upright, braking it tips.
+// slide in pixels and lean in degrees as drawn (right and top to the right positive). Up at rest on this board is
+// 0, 0.35, 0.94 in the sensor's axes, and the sensor's x points to the left of the screen.
+static volatile float lean = 0, slide = 0;
+constexpr float REST_Y = 0.35f / 0.9430f, REST_Z = 0.94f / 0.9430f;
+constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
+constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
+constexpr float LEVEL_DEG = 3;          // a desk a little off level, or the sensor a little off square, is not a tilt
+// Moved hard (the move over 0.3 g or a turn over 200 degrees a second, with no lull longer than a third of a second):
+// for three whole seconds, a shake, said at once ("shake 3.0") and not again until it has been calm for two seconds;
+// for one to three seconds, said when it stops, with how long ("shake 1.8"). No taps while it shakes.
+static volatile bool shakePending = false;
+static volatile float shakeSecs = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
   float dx = 0, dy = 0, dz = 1, bx = 0, by = 0, bz = 0;          // up, and the gyroscope's bias at rest
   bool first = true;
+  float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
+  float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
+  uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
@@ -586,11 +619,37 @@ static void imuTask(void*) {
         float n = sqrtf(nx * nx + ny * ny + nz * nz); dx = nx / n; dy = ny / n; dz = nz / n;
         upX = dx; upY = dy; upZ = dz; linX = x - dx; linY = y - dy; linZ = z - dz;
         spin = sqrtf(wx * wx + wy * wy + wz * wz) / rad;
+        float tilt = atan2f(dx, dy * REST_Y + dz * REST_Z) * 57.29578f, push = -(x - dx);
+        tilt = tilt > LEVEL_DEG ? tilt - LEVEL_DEG : tilt < -LEVEL_DEG ? tilt + LEVEL_DEG : 0;
+        float sacc = -ROLL_PX * push + ROLL_PX * ROLL_DOWNHILL * sinf(tilt * 0.01745329f) - ROLL_DRAG * sv - ROLL_HOME * sp;
+        sv += sacc * dt; sp += sv * dt;
+        if (sp > ROLL_MAX) { sp = ROLL_MAX; if (sv > 0) sv = 0; } else if (sp < -ROLL_MAX) { sp = -ROLL_MAX; if (sv < 0) sv = 0; }
+        slide = sp;
+        float base = push + sacc / ROLL_PX;                       // what its base does, in g, beyond rolling free
+        const float w0 = 2 * 3.14159265f * SWAY_HZ;
+        thv += (-w0 * w0 * (th + tilt + PUSH_DEG * base) - 2 * SWAY_DAMP * w0 * thv) * dt;
+        th += thv * dt;
+        if (th > LEAN_MAX) { th = LEAN_MAX; if (thv > 0) thv = 0; } else if (th < -LEAN_MAX) { th = -LEAN_MAX; if (thv < 0) thv = 0; }
+        lean = th;
       }
+      uint32_t ms = millis();
+      bool hard = sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.3f || spin > 200;
+      if (hard) lastHard = ms;
+      if (ms - lastHard > 330) {
+        uint32_t lasted = shakeStart ? lastHard - shakeStart : 0;
+        if (lasted >= 1000 && lasted < 3000 && !shakeSaid) { shakeSecs = lasted / 1000.f; shakePending = true; }
+        shakeStart = 0;
+      } else if (!shakeStart) shakeStart = ms;
+      if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
+      if (ms - lastHard > 2000) shakeSaid = false;
+      bool shaking = shakeStart && ms - shakeStart > 300;
+      // a tap is a jolt to a cube at rest: one being held, tilted or slid jolts too, and is not tapped
+      if (sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.05f || spin > 10) calmSince = ms + 150;
+      bool calm = (int32_t)(ms - calmSince) >= 0;
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
-      if (jolt > tapThreshold && now - lastTap > 600) { lastTap = now; tapCount++; tapPending = true; }
+      if (jolt > tapThreshold && now - lastTap > 600 && !shaking && calm) { lastTap = now; tapCount++; tapPending = true; }
     }
     vTaskDelay(pdMS_TO_TICKS(1));
   }
@@ -672,7 +731,10 @@ static void drawAntenna(int step) {
   if (step == -1 || !cv.anchored) return;
   int n = step >= 0 ? antenna::offline(buf, cv.anchorX, cv.anchorY, cv.anchorR, step - 1)
                     : antenna::relink(buf, cv.anchorX, cv.anchorY, cv.anchorR, -2 - step);
+  float b[6]; memcpy(b, cv.base, sizeof b);
+  const float none[6] = {1, 0, 0, 1, 0, 0}; memcpy(cv.base, none, sizeof none);   // its ball already leaned with the frame
   cv.rowLo = 0; cv.rowHi = vec::H; cv.play(buf, n);
+  memcpy(cv.base, b, sizeof b);
 }
 // a little unplugged cable, gently reaching for its socket (art that does not mark its antenna)
 static void drawOfflineMark(uint32_t now) {
@@ -794,7 +856,7 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok overlay working=%d waiting=%d unseen=%d", ovWorking, ovWaiting, ovUnseen);
     return;
   }
-  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
+  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
   if (cmd == 'i') { say("ok imu=%s peak=%.2fg taps=%lu threshold=%.2fg", imuAddr ? "on" : "missing", (float)peakJolt, (unsigned long)tapCount, (float)tapThreshold); return; }
   if (cmd == 'T') { float t = arg.toFloat(); if (t > 0.05f && t < 4) tapThreshold = t; say("ok threshold=%.2fg", (float)tapThreshold); return; }
   if (cmd == 'c') {
@@ -1090,6 +1152,12 @@ void loop() {
     say("tap");                                    // the bridge decides what a tap means, and its mind what plays
     if (offline) playEvent("tap");                 // on its own, it answers itself
   }
+  if (shakePending) {
+    shakePending = false;
+    float secs = shakeSecs;
+    say("shake %.1f", secs);                       // the bridge's mind decides: dizzy, loosened into glyphs, or cross
+    if (offline) playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy");
+  }
   uint32_t now = millis();                         // read after the tap: an act started this pass must not look old
   runDemo(now);
   runOffline(now);
@@ -1114,7 +1182,11 @@ void loop() {
   bool ov = overlayVisible();
   int ant = antennaStep(now);                    // its antenna at 24 steps a second while a ring goes out
   int frame = (A.src[curSeq] << 16) | idx;
-  if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick)) {
+  static float drawnLean = 0, drawnSlide = 0;
+  float l = lean, sl = slide; leanNow = fabsf(l) < 1 ? 0 : l; slideNow = fabsf(sl) < 2 ? 0 : sl;   // at rest, the kept frames
+  bool moved = fabsf(leanNow - drawnLean) > 0.3f || fabsf(slideNow - drawnSlide) > 0.5f;
+  if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick) || moved) {
+    drawnLean = leanNow; drawnSlide = slideNow;
     lastOverlayTick = overlayTick;
     uint32_t began = micros();
     drawFrame(A.src[curSeq], idx);

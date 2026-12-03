@@ -10,7 +10,7 @@ export const SIGNALS = {
   done: 'Claude stopped', compact: 'the context compacted', hello: 'a new session after a long quiet',
   oops: 'a failed tool call', waiting: 'waiting for the author', idle: 'idle, about once a minute',
   busy: 'a session working, about every minute or two',
-  tap: 'a tap on the glass', shake: 'shaken', usage: 'the Claude usage left (its battery)', commit: 'a git commit',
+  tap: 'a tap on the glass', shake: 'moved hard for a while', usage: 'the Claude usage left (its battery)', commit: 'a git commit',
 };
 
 /** A reaction to work preempts one to the author, which preempts life's small things, which preempt idling. */
@@ -81,10 +81,15 @@ export const REACTIONS = {
   glitch: { what: 'out of patience: a glitch', priority: 'you', cooldown: 0, repeats: true, acts: { glyph_glitch: 1 } },
   dnd: { what: 'out of patience on its charger: do not disturb', priority: 'you', cooldown: 0, repeats: true, acts: { dnd: 1 } },
   sulk: { what: 'out of patience: it minds it, and sulks', priority: 'you', cooldown: 0, repeats: true, acts: { sulk: 1 } },
+  // moved hard (sheet 19): from three seconds it loosens into glyphs and forms again (the board follows a dissolve with
+  // the form), less than that it is dizzy; shaken again while cross, it sulks
+  shaken: { what: 'shaken: it loosens into glyphs and forms again', priority: 'you', cooldown: 0, repeats: true, acts: { glyph_dissolve: 1 } },
+  jostled: { what: 'shaken a little: dizzy', priority: 'you', cooldown: 0, repeats: true, acts: { tap_dizzy: 1 } },
+  shaken_cross: { what: 'shaken again while cross: it sulks', priority: 'you', cooldown: 10, repeats: true, acts: { sulk: 1 } },
 };
 
 /** Moods in which acts would break in on something: nothing plays there but these reactions. */
-const TOUCHED = ['tap', 'loved', 'look_up', 'knock', 'rhythm', 'seen', 'morning', 'stir', 'woken', 'make_up', 'dizzy', 'glitch', 'dnd', 'sulk'];
+const TOUCHED = ['tap', 'loved', 'look_up', 'knock', 'rhythm', 'seen', 'morning', 'stir', 'woken', 'make_up', 'dizzy', 'glitch', 'dnd', 'sulk', 'shaken', 'jostled', 'shaken_cross'];
 export const QUIET = {
   night: TOUCHED,
   meeting: TOUCHED,

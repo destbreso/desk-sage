@@ -64,7 +64,7 @@ export class Mind {
     if (s.signal === 'idle') return this.idle(now, s);
     if (s.signal === 'busy') return this.react(s.around === false ? 'busy_away' : 'busy', now, s);
     if (s.signal === 'tap') return this.touched(now, s);
-    if (s.signal === 'shake') return this.spend(now, s, { lifted: true }) || nothing(now < this.crossUntil ? this.site.CROSS_ANSWER || 'still cross' : 'shaken, and patient still');
+    if (s.signal === 'shake') return this.shaken(now, s);
     const name = Object.keys(REACTIONS).find((n) => (REACTIONS[n].on || []).some((p) => matches(p, s)));
     if (name) return this.react(name, now, s);
     return nothing(`nothing in the table for ${SIGNALS[s.signal]}${s.ok === false ? ' that failed' : ''}${s.busy ? ', with other work going on' : ''}`);
@@ -201,14 +201,23 @@ export class Mind {
 
   /** A bother, counted as the website counts it: a tap is a poke (a shake, being picked up), a bother in the middle of
    *  an act is being gone to, and at its limit it is on its charger. Its decision if its patience ran out, or null. */
-  spend(now, s, how) {
+  spend(now, s, how, secs = TOUCH) {
     this.rest(now);
-    const bother = { hovered: !!how.hovered, goneTo: this.busy(now), lifted: !!how.lifted, apart: false, charging: this.charging(s) };
-    const ran = this.site.stepPatience(this.patience, bother, TOUCH);
+    const bother = { hovered: !!how.hovered, goneTo: this.busy(now), lifted: !!how.lifted, apart: !!how.apart, charging: this.charging(s) };
+    const ran = this.site.stepPatience(this.patience, bother, secs);
     this.calm = Math.max(this.calm, now + TOUCH);
     if (!ran) return null;
     const out = this.site.outOfPatience(bother);
-    return this.runOut(now, s, out === 'dizzy' || out === 'glitch' || out === 'dnd' ? out : 'sulk');
+    return this.runOut(now, s, how.as || (out === 'dizzy' || out === 'glitch' || out === 'dnd' ? out : 'sulk'));
+  }
+
+  /** Moved hard (the board feels it, sheet 19): for less than three seconds it is dizzy; from three, it loosens into
+   *  glyphs and forms again. Its patience counts it as being taken apart for those seconds, the website's costliest bother, so done again and again
+   *  within a short time it runs out and is cross instead; shaken again while cross, it sulks. */
+  shaken(now, s) {
+    const secs = Number.isFinite(Number(s.seconds)) ? Math.max(0, Number(s.seconds)) : 3;
+    if (now < this.crossUntil) return this.react('shaken_cross', now, s);
+    return this.spend(now, s, { apart: true, as: 'sulk' }, secs) || this.react(secs >= 3 ? 'shaken' : 'jostled', now, s);
   }
 
   /** Out of patience: what that looks like, then cross a while (30 to 50 seconds, as on the website), a grudge until a

@@ -770,7 +770,7 @@ class FakeMind:
 class MindPath(BridgeTest):
     """With Sage's mind up, the bridge tells it what happened and plays what it chooses; the moods stay the bridge's."""
     plays = {"tests": "work_tests_fail", "done": "done_glider", "hello": "hello", "compact": "glyph_rain", "tap": "tap_hello",
-             "idle": "fidget_glance", "waiting": "fidget_look", "usage": "holo_battery"}
+             "idle": "fidget_glance", "waiting": "fidget_look", "usage": "holo_battery", "shake": "glyph_dissolve"}
 
     def make(self):
         return bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False, mind=FakeMind(self.plays))
@@ -835,6 +835,28 @@ class MindPath(BridgeTest):
         self.assertEqual(self.b.mind.signals()[-1], "oops")
         self.assertNotIn("e oops", self.b.dev.sent)              # Sage has no act for it yet
         self.assertIn("uh_oh", self.b.sounds.played)
+
+    def test_a_shake_from_the_board_is_told_and_played(self):
+        self.b.board_line("shake")
+        self.assertEqual(self.b.mind.told[-1][0], "shake")
+        self.assertIn("e glyph_dissolve", self.b.dev.sent)
+        self.assertGreaterEqual(self.b.last_active, self.clock())   # you moved it: you are there
+
+    def test_a_short_shake_tells_the_mind_how_long(self):
+        self.b.board_line("shake 1.8")
+        self.assertEqual(self.b.mind.told[-1][0], "shake")
+        self.assertEqual(self.b.mind.told[-1][1]["seconds"], 1.8)
+
+    def test_a_short_shake_with_no_mind_is_dizzy(self):
+        with mock.patch.object(self.b, "mind_up", return_value=False):
+            self.b.board_line("shake 1.2")
+        self.assertIn("e tap_dizzy", self.b.dev.sent)
+
+    def test_a_shake_with_no_mind_dissolves_and_forms(self):
+        self.b.mind.ready = False
+        with mock.patch.object(self.b, "mind_up", return_value=False):
+            self.b.board_line("shake 3.0")
+        self.assertIn("e glyph_dissolve", self.b.dev.sent)
 
     def test_a_tap_is_told_with_its_battery(self):
         self.b.set_usage({"five_hour": {"used_percentage": 80, "resets_at": NOON + 3600}})

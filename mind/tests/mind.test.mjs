@@ -274,13 +274,26 @@ test('bothered on its charger (its usage at the limit), it will not be disturbed
   assert.ok(n < k, `on its charger it runs out sooner (${n} taps against ${k})`);
 });
 
-test('shaken (picked up, as the board will feel it) on top of being poked, it gets dizzy', () => {
+test('shaken on top of being poked, it runs out of patience and is cross', () => {
   const m = mindWith();
   // (unevenly spaced, so not a beat, and none gentle)
   for (const k of [0, 1, 2.9, 3.9]) assert.equal(tap(m, T0 + k).play, 'tap_hello');
   const d = m.signal({ signal: 'shake', now: T0 + 4.5, mood: 'idle' });
-  assert.equal(d.play, 'tap_dizzy', JSON.stringify(d));
-  assert.equal(m.signal({ signal: 'shake', now: T0 + 100 }).play, undefined, 'one shake alone is no bother worth an act');
+  assert.equal(d.play, 'sulk', JSON.stringify(d));
+  assert.equal(m.signal({ signal: 'shake', now: T0 + 10, mood: 'idle' }).play, 'sulk', 'shaken again while cross, it sulks');
+  assert.equal(m.signal({ signal: 'shake', now: T0 + 12, mood: 'idle' }).play, undefined, 'and not again at once');
+  assert.equal(mindWith().signal({ signal: 'shake', now: T0, mood: 'idle' }).play, 'glyph_dissolve', 'one shake alone loosens it into glyphs');
+  assert.equal(mindWith().signal({ signal: 'shake', seconds: 3, now: T0, mood: 'idle' }).play, 'glyph_dissolve');
+  assert.equal(mindWith().signal({ signal: 'shake', seconds: 1.5, now: T0, mood: 'idle' }).play, 'tap_dizzy', 'shaken a little, dizzy');
+});
+
+test('shaken again and again within a short time, it stops loosening into glyphs and gets cross', () => {
+  const m = mindWith(), played = [];
+  for (let k = 0; k < 8; k++) played.push(m.signal({ signal: 'shake', now: T0 + k * 6, mood: 'idle' }).play);
+  assert.equal(played[0], 'glyph_dissolve');
+  const out = played.findIndex((a) => a === 'sulk');
+  assert.ok(out >= 2 && out <= 4, `it runs out of patience on the third to fifth: ${played}`);
+  assert.ok(played.slice(out + 1).every((a) => a !== 'glyph_dissolve'), `no glyphs once cross: ${played}`);
 });
 
 // how it takes a touch on the desk: the moment, the rhythm of your taps, and your history with it
