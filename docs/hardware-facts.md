@@ -16,6 +16,10 @@ Read from Waveshare's published material on 2026-11-16 (its product page, wiki, 
 - Prism cube: 25.40 by 25.40 by 25.50. The photos show a diagonal plane inside it (two right-angle prisms meeting on a diagonal). Its coating is not published.
 - desk-sage's own measurement of the stock -C case (enclosure/lump_monitor_mount.scad, by the engine's author): case 33.4 wide, 50.1 deep, 37.2 tall; cube 25.6; the cube's front face 12.2 behind the case's front edge.
 
+## Measured on the board
+
+- The stand tilts the case, the board and the prism back by about 20 degrees, so the cube's front face is oblique and reads from a viewer looking down (the author, 2026-12-03, on the device). The motion sensor, flat on the board, measures it: at rest it reads up as 0.00, 0.35, 0.94 in its own axes, every time and to the hundredth, which is atan(0.35 / 0.94) = 20.4 degrees back about the board's left-right axis. Waveshare's drawings do not give this angle; the model draws the prism upright.
+
 ## What is on the board
 
 From the schematic's blocks: IMU, VBAT_ADC, RST, FLASH, RST_Control, BAT, POWER, LCD, GPIO_OUT, RGB, M2 3.5*5+1.2 (the standoffs: M2, 3.5 diameter, 5 long, 1.2 thread), ESP32S3-R8, TYPE-C, Download Circuit, Micro-SD, Switching of Power.
