@@ -228,10 +228,12 @@ static int moodIndex(const String& n);
 // Reads the flash art (si 0), or a clip into source si: its events join the list after the ones
 // already there, with its moods matched to ours by name. Every read is bounds-checked: half-written
 // or garbage data must fail cleanly (and leave Wi-Fi updates working), never crash.
-// The balance poses (sheet 20): a sequence of 3 * BALANCE_STEPS frames, lean (k - 6) * BALANCE_DEG degrees at 3 * k
-// plus 0, 1 or 2 for swinging left, still or right; -1 when the art has none, and its body then does not answer.
+// The balance poses (sheets 20 and 21): a sequence of 3 * BALANCE_STEPS frames, lean (k - 6) * BALANCE_DEG degrees
+// at 3 * k plus 0, 1 or 2 for swinging left, still or right, then as many forward and back (toward you positive,
+// swinging away, still or toward you), if the art has them; -1 when it has none, and its body then does not answer.
 constexpr int BALANCE_STEPS = 13; constexpr float BALANCE_DEG = 5;
 static int balanceSeq = -1;
+static bool balanceBoth = false;                 // it has the forward and back poses too
 static bool parseArt(const uint8_t* buf, size_t size, int si) {
   if (!buf || size < 16) return false;
   const uint8_t* p = buf; const uint8_t* end = buf + size;
@@ -272,7 +274,8 @@ static bool parseArt(const uint8_t* buf, size_t size, int si) {
   if (!clip) for (int m = 0; m < nMoods; m++) if (A.loopOf[m] < 0) return false;
   if (!clip) {                                   // its balance poses, if the art has them, all of them (sheet 20)
     balanceSeq = -1;
-    for (int i = first; i < first + n; i++) if (A.name[i] == "balance" && A.len[i] == 3 * BALANCE_STEPS) balanceSeq = i;
+    for (int i = first; i < first + n; i++)
+      if (A.name[i] == "balance" && (A.len[i] == 3 * BALANCE_STEPS || A.len[i] == 6 * BALANCE_STEPS)) { balanceSeq = i; balanceBoth = A.len[i] == 6 * BALANCE_STEPS; }
   }
   glyphs::Atlas atlas;
   if (version >= 6 && !glyphs::parseAtlas(p, end, atlas)) return false;
@@ -594,7 +597,9 @@ static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, s
 // slide in pixels and lean in degrees as drawn (right and top to the right positive). Up at rest on this board is
 // 0, 0.35, 0.94 in the sensor's axes, and the sensor's x points to the left of the screen.
 static volatile float lean = 0, slide = 0, leanRate = 0;   // leanRate: degrees a second
-constexpr float REST_Y = 0.35f / 0.9430f, REST_Z = 0.94f / 0.9430f;
+// Forward and back (sheet 21): the same pendulum on the other axis, toward you positive; it does not roll that way.
+static volatile float pitch = 0, pitchRate = 0;
+constexpr float REST_Y = 0.35f / 1.0030f, REST_Z = 0.94f / 1.0030f;   // up at rest, as a unit vector
 constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
 constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
 constexpr float LEVEL_DEG = 3;          // a desk a little off level, or the sensor a little off square, is not a tilt
@@ -616,6 +621,7 @@ static void imuTask(void*) {
   uint32_t moveStart = 0, lastMove = 0; float movePeak = 0; bool moveShook = false;
   bool first = true;
   float th = 0, thv = 0;                                          // the pendulum: its angle and how fast it turns
+  float ph = 0, phv = 0;                                          // and the one forward and back
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
   for (;;) {
@@ -659,6 +665,14 @@ static void imuTask(void*) {
         th += thv * dt;
         if (th > LEAN_MAX) { th = LEAN_MAX; if (thv > 0) thv = 0; } else if (th < -LEAN_MAX) { th = -LEAN_MAX; if (thv < 0) thv = 0; }
         lean = th; leanRate = thv;
+        // forward and back: toward you is (0, -REST_Z, REST_Y) in the sensor's axes
+        float fwd = -dy * REST_Z + dz * REST_Y, tiltP = atan2f(fwd, dy * REST_Y + dz * REST_Z) * 57.29578f;
+        tiltP = tiltP > LEVEL_DEG ? tiltP - LEVEL_DEG : tiltP < -LEVEL_DEG ? tiltP + LEVEL_DEG : 0;
+        float pushP = -(y - dy) * REST_Z + (z - dz) * REST_Y;
+        phv += (-w0 * w0 * (ph + tiltP + PUSH_DEG * pushP) - 2 * SWAY_DAMP * w0 * phv) * dt;
+        ph += phv * dt;
+        if (ph > LEAN_MAX) { ph = LEAN_MAX; if (phv > 0) phv = 0; } else if (ph < -LEAN_MAX) { ph = -LEAN_MAX; if (phv < 0) phv = 0; }
+        pitch = ph; pitchRate = phv;
       }
       uint32_t ms = millis();
       bool hard = sqrtf(linX * linX + linY * linY + linZ * linZ) > 0.3f || spin > 200;
@@ -891,7 +905,7 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok overlay working=%d waiting=%d unseen=%d", ovWorking, ovWaiting, ovUnseen);
     return;
   }
-  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
+  if (cmd == 'g') { say("ok up=%.2f,%.2f,%.2f lean=%.1f pitch=%.1f slide=%.0f move=%.2f,%.2f,%.2f spin=%.0f", (float)upX, (float)upY, (float)upZ, (float)lean, (float)pitch, (float)slide, (float)linX, (float)linY, (float)linZ, (float)spin); return; }
   if (cmd == 'i') { say("ok imu=%s peak=%.2fg taps=%lu threshold=%.2fg", imuAddr ? "on" : "missing", (float)peakJolt, (unsigned long)tapCount, (float)tapThreshold); return; }
   if (cmd == 'T') { float t = arg.toFloat(); if (t > 0.05f && t < 4) tapThreshold = t; say("ok threshold=%.2fg", (float)tapThreshold); return; }
   if (cmd == 'c') {
@@ -959,7 +973,12 @@ static void pollNet() {
     lastCheck = now;
     bool up = WiFi.status() == WL_CONNECTED;
     if (up && !mdnsUp) { mdnsUp = MDNS.begin("sage"); if (mdnsUp) { MDNS.addService("deskbuddy", "tcp", NET_PORT); Serial.printf("wifi up %s\n", WiFi.localIP().toString().c_str()); } }
-    else if (!up && mdnsUp) { MDNS.end(); mdnsUp = false; }
+    else if (!up && mdnsUp) { MDNS.end(); mdnsUp = false; Serial.println("wifi lost"); }
+    // The system's own reconnecting twice left it joining until a restart: down 20 s, it tries again itself, every 20 s.
+    static uint32_t downSince = 0, lastTry = 0;
+    if (up) downSince = 0;
+    else if (!downSince) downSince = now;
+    else if (now - downSince > 20000 && now - lastTry > 20000) { lastTry = now; WiFi.reconnect(); Serial.println("wifi trying again"); }
   }
   WiFiClient c = server.accept();
   if (c) { if (net) net.stop(); net = c; net.setNoDelay(true); netAuthed = false; buf = ""; }  // newest wins
@@ -1229,13 +1248,15 @@ void loop() {
   // While its body answers a tilt or a push it shows its balance (sheet 20) instead of what plays, which goes on
   // underneath; it rolls by the whole picture moving sideways.
   static bool balancing = false; static uint32_t settledAt = 0;
-  float l = lean, lv = leanRate, sl = slide;
-  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3)) { balancing = true; settledAt = now; }
+  float l = lean, lv = leanRate, sl = slide, pl = balanceBoth ? (float)pitch : 0, pv = balanceBoth ? (float)pitchRate : 0;
+  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3 || fabsf(pl) >= 2 || fabsf(pv) >= 40)) { balancing = true; settledAt = now; }
   else if (balancing && now - settledAt > 300) balancing = false;
   uint8_t src = A.src[curSeq];
-  if (balancing) {
-    int k = constrain(int(lroundf(l / BALANCE_DEG)), -6, 6) + 6, m = lv < -40 ? 0 : lv > 40 ? 2 : 1;
-    src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * (3 * k + m));
+  if (balancing) {                               // the axis that leans more
+    bool fore = fabsf(pl) > fabsf(l);
+    float a = fore ? pl : l, v = fore ? pv : lv;
+    int k = constrain(int(lroundf(a / BALANCE_DEG)), -6, 6) + 6, m = v < -40 ? 0 : v > 40 ? 2 : 1;
+    src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * ((fore ? 3 * BALANCE_STEPS : 0) + 3 * k + m));
   }
   int frame = (src << 16) | idx;
   static int drawnShift = 0;

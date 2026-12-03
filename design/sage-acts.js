@@ -134,10 +134,11 @@
   act("tap_hello", 40, (t) => ({ mood: "happy", ...hop(t, 6, 12, 6), roll: t < 20 ? 0.06 : -0.04, antenna: 1 }));
   act("tap_dizzy", 72, (t) => ({ eyes: "dizzy", roll: q(Math.sin(t / 4) * 0.14 * (1 - seg(t, 48, 72)), 0.01), headYaw: q(Math.sin(t / 6) * 0.2 * (1 - seg(t, 48, 72)), 0.02), antenna: t % 6 < 3 ? 1 : 0.3 }));
   act("done_glider", 96, (t) => ({ eyes: "glider", rise: q((t % 48) / 48, 1 / 24), antenna: 1 }));
-  // Its balance (sheet 20): while its body answers a tilt or a push, the board shows one of these instead of what was
-  // playing, chosen by its pendulum: the lean, 13 of them 5 degrees apart from -30 to +30 (top to the right
-  // positive, as the board draws it), each swinging left, still and swinging right, so frame 3 * k + m for lean
-  // (k - 6) * 5 and swing m - 1. Each is a pose of its own, not an animation: no cartoon() springs between them.
+  // Its balance (sheets 20 and 21): while its body answers a tilt or a push, the board shows one of these instead of
+  // what was playing, chosen by its pendulums: the lean, 13 of them 5 degrees apart from -30 to +30 (top to the
+  // right positive, as the board draws it), each swinging left, still and swinging right, so frame 3 * k + m for lean
+  // (k - 6) * 5 and swing m - 1; then as many forward and back (toward you positive). Each is a pose of its own, not
+  // an animation: no cartoon() springs between them.
   const BALANCE_DEG = 5, BALANCE_STEPS = 13, BALANCE_SWING = 150;
   function balancePose(th, thv) {
     const r = (th * Math.PI) / 180, a = Math.abs(th);
@@ -151,9 +152,25 @@
       squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,                         // back on both feet, fast: a small squash
     };
   }
+  // Forward and back: falling toward you it looks down where it would land; falling back, marked more (the author), it
+  // leans further, is startled, looks up, bends its knees and hops on its treads as it swings back.
+  function pitchPose(th, thv) {
+    const r = (th * Math.PI) / 180, a = Math.abs(th), back = th < 0;
+    return {
+      pitch: q(r * (back ? 1.2 : 0.9), 0.01),
+      bow: q(-0.35 * r * 0.9 - 0.0007 * thv, 0.01),
+      look: [0, q(Math.sign(th) * Math.min(0.7, a / 20))],
+      eyes: back && a >= 6 ? "startled" : null,
+      crouch: q(back ? Math.min(3, a * 0.12) : 0, 0.25),
+      lift: q(back && thv < -60 ? Math.min(4, -thv / 40) : 0, 0.25),
+      mood: a < 6 ? "calm" : a < 18 ? "worried" : "upset",
+      squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,
+    };
+  }
   CLIPS.balance = { home: "idle", seq: [] };
-  for (let k = 0; k < BALANCE_STEPS; k++)
-    for (const m of [-1, 0, 1]) CLIPS.balance.seq.push([drawing(balancePose((k - 6) * BALANCE_DEG, m * BALANCE_SWING)), 1]);
+  for (const pose of [balancePose, pitchPose])
+    for (let k = 0; k < BALANCE_STEPS; k++)
+      for (const m of [-1, 0, 1]) CLIPS.balance.seq.push([drawing(pose((k - 6) * BALANCE_DEG, m * BALANCE_SWING)), 1]);
 
   // it loves what it sees: its eyes the website's red hearts, beating, and hearts rising from its antenna
   act("done_hearts", 72, (t) => ({ eyes: "hearts", hearts: q((t % 48) / 48, 1 / 24), antenna: 1 }));

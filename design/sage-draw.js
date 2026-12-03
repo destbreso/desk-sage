@@ -20,7 +20,7 @@
 
   /** A pose: everything a drawing of Sage can set, in millimetres and radians. */
   const POSE = {
-    z: 0, x: 0, depth: 0, lift: 0, crouch: 0, lean: 0, roll: 0, nod: 0, foot: 0, yaw: 0, headYaw: 0, wheel: 0,
+    z: 0, x: 0, depth: 0, lift: 0, crouch: 0, lean: 0, pitch: 0, roll: 0, nod: 0, foot: 0, yaw: 0, headYaw: 0, wheel: 0,
     // (a camera a little above it by default, so the desk and what lies on it read)
     tilt: 0.12, orbit: 0, zoom: 1, camX: 0, camY: 0, things: null, bar: 0, footSide: 1, squash: 0, antennaBend: 0, bow: 0,
     mood: "calm", look: [0, 0], shut: 0, squeezed: false, eyes: null, antenna: 0.7,
@@ -156,6 +156,10 @@
       g.save(); rr(g, x, y, w, h, h * 0.24); g.clip(); g.fillStyle = GRAPH[1]; g.fillRect(x, y, w, h * 0.46 * shutter);
       g.strokeStyle = GRAPH[3]; g.lineWidth = Math.max(0.6, h * 0.02); for (let i = 1; i < 4 && h * 0.115 * i < h * 0.46 * shutter; i++) { g.beginPath(); g.moveTo(x, y + h * 0.115 * i); g.lineTo(x + w, y + h * 0.115 * i); g.stroke(); } g.restore();
     } else if (eyes === "dizzy") for (const cx of [x + w * 0.3, x + w * 0.7]) { g.beginPath(); for (let a = 0; a < Math.PI * 4; a += 0.35) { const r = h * 0.17 * (0.15 + a / (Math.PI * 4)), aa = a + t * 0.6; a === 0 ? g.moveTo(cx + r * Math.cos(aa), cy + r * Math.sin(aa)) : g.lineTo(cx + r * Math.cos(aa), cy + r * Math.sin(aa)); } g.stroke(); }
+    else if (eyes === "startled") {
+      // startled: its eyes two rings gone wide, looking up at where it is falling
+      for (const cx of [x + w * 0.3, x + w * 0.7]) { const r = h * 0.17; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(cx, cy - r * 0.38, r * 0.32, 0, Math.PI * 2); g.fill(); }
+    }
     else if (eyes === "hearts") {
       // it loves what it sees: its eyes red hearts, beating, as on the website
       const beat = 1 + 0.1 * Math.max(0, Math.sin((t / 24) * 8));
@@ -257,7 +261,8 @@
 
     // the body, leaning about its hips: its belly plate and its LED on the front, then the neck
     const sv = 1 + 0.16 * p.squash, sh = 1 - 0.09 * p.squash, hv = 1 + 0.1 * p.squash, hz = 1 - 0.06 * p.squash;
-    const hip = root.then([0, legTop, 0], rotZ(-p.lean));
+    // (pitch: the body toward the eye or away, about its hips; none, the very matrix it always had)
+    const hip = root.then([0, legTop, 0], p.pitch ? mul(rotZ(-p.lean), rotX(p.pitch)) : rotZ(-p.lean));
     S.box({ f: hip, c: [0, 2 + 16 * sv, 0], W: 46 * sh, H: 32 * sv, D: 34 * sh, r: 13.5, tones: SHELL, spec: 0.55,
       faces: { front(gg, w, h) {
         const x0 = w / 2 - 14, y0 = h / 2 - 9.5 - 1;

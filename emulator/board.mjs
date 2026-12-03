@@ -480,7 +480,7 @@ export class Board {
       return;
     }
     // the emulator is never moved: it reads as the board standing still on the desk (its sensor sits about 20 degrees back)
-    if (cmd === 'g') { this.say('ok up=0.00,0.35,0.94 lean=0.0 slide=0 move=0.00,0.00,0.00 spin=0'); return; }
+    if (cmd === 'g') { this.say('ok up=0.00,0.35,0.94 lean=0.0 pitch=0.0 slide=0 move=0.00,0.00,0.00 spin=0'); return; }
     if (cmd === 'T') { const t = toFloat(arg); if (t > 0.05 && t < 4) this.tapThreshold = t; this.say(`ok threshold=${this.tapThreshold.toFixed(2)}g`); return; }
     if (cmd === 'c') {
       if (arg.startsWith('#')) arg = arg.substring(1);
