@@ -833,8 +833,10 @@ export class Board {
       this.shakePending = false;
       const secs = this.shakeSecs;
       this.say(`shake ${secs.toFixed(1)}`);                    // the bridge's mind decides: dizzy, loosened into glyphs, or cross
+      if (this.clockWant) { this.clockWant = false; this.say('clock off'); }   // a shake takes the clock away, however it came on
+      const sage = !this.clockOn();                            // with the clock on, the shake does only that
       this.stirred(this.millis());
-      if (this.offline) { this.wokenAt = this.millis(); this.playEvent(secs >= 3 ? 'glyph_dissolve' : 'tap_dizzy'); }
+      if (this.offline && sage) { this.wokenAt = this.millis(); this.playEvent(secs >= 3 ? 'glyph_dissolve' : 'tap_dizzy'); }
     }
     if (this.spunPending) {
       this.spunPending = false;

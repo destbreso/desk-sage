@@ -413,6 +413,42 @@ describe('reading a hand (M) and the double tap', () => {
   });
 });
 
+describe('a shake', () => {
+  // the clock on by hand with no bridge, or as a screen saver with it; then shaken
+  for (const [kind, gestureName, line] of [['a short shake', 'shake', 'shake 1.6'], ['a long shake', 'shake-long', 'shake 3.0']]) {
+    test(`${kind} takes a clock put on by hand away, through the rain, and does nothing else (no bridge: no dizzy, no dissolve of Sage's own)`, () => {
+      const m = make();
+      m.cmd('C'); m.run(9000);
+      assert.equal(m.state(), 'showing');
+      m.said.length = 0;
+      m.hand.start(gestureName, m.clock.t);
+      const seen = trace(m, 13000);
+      assert.deepEqual(m.said.filter(l => /^(shake|clock|tap)/.test(l)), [line, 'clock off']);
+      assert.deepEqual(states(seen).filter(s => s !== 'showing'), ['unforming', 'returning', 'off'], seen.join(' > '));
+      assert.ok(seen.includes('off glyph_form'), 'Sage forms out of the rain');
+      assert.ok(!seen.some(k => /tap_dizzy|glyph_dissolve/.test(k)), `nothing else: ${seen.join(' > ')}`);
+      assert.equal(m.b.wokenAt, 0, 'and it does not count as waking it');
+    });
+  }
+  test('a shake takes a screen saver away the same way', () => {
+    const m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    for (let t = 0; t < 80; t++) { if (t % 15 === 0) m.cmd('h 43200'); if (t === 1 || t === 5) m.cmd('e fidget'); m.run(1000, 20); }
+    assert.equal(m.state(), 'showing');
+    m.said.length = 0;
+    m.hand.start('shake-long', m.clock.t);
+    const seen = trace(m, 13000);
+    assert.deepEqual(m.said.filter(l => /^(shake|clock)/.test(l)), ['shake 3.0', 'clock off']);
+    assert.ok(seen.includes('off glyph_form'), seen.join(' > '));
+  });
+  test('while Sage shows, a shake is as before', () => {
+    const m = make();
+    m.hand.start('shake', m.clock.t); m.run(2600);
+    assert.deepEqual(m.said, ['shake 1.6']);
+    assert.equal(m.b.state().playing, 'tap_dizzy', 'no bridge: dizzy');
+  });
+});
+
 describe('three taps', () => {
   const knocks = (m, gap, n = 3) => { for (let i = 0; i < n; i++) { if (i) m.run(gap); m.b.sample(1.0); m.run(4); } };
 

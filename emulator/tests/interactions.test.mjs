@@ -129,20 +129,22 @@ moveRow('a tip toward you', '0.1', 'cam_wake', 'tip-toward', 3400);
 moveRow('a tip away', '0.1', 'cam_wake', 'tip-away', 3400);
 moveRow('a slide', '0.6', 'tap_dizzy', 'slide', 4500);
 // shakes and the spin: told; on its own the board answers itself (dizzy, or into the rain from 3 s)
-function shakeRow(name, line, offlineAct, gestureName, ms) {
+// a shake (short or long) also takes either clock away, the way back, and does nothing else then; a spin does not
+function shakeRow(name, line, offlineAct, gestureName, ms, takesClock) {
+  const gone = m => { assert.equal(st(m).clockFace.on, false); assert.ok(!m.seen.includes(offlineAct === 'glyph_dissolve' ? 'tap_dizzy' : offlineAct), m.seen.join(' > ')); };
   row(name, gesture(gestureName), ms, {
     ...each(SAGE_ONLINE, { said: [line] }),
     'offline': { said: [line], then: m => assert.ok(m.seen.includes(offlineAct), m.seen.join(' > ')) },
     'offline, asleep at night': { said: [line], then: m => assert.ok(m.seen.includes(offlineAct), m.seen.join(' > ')) },
-    'the clock by hand': { said: [line], then: clockIs('showing') },
+    'the clock by hand': takesClock ? { said: [line, 'clock off'], then: all(clockIs('unforming', 'returning', 'off'), gone) } : { said: [line], then: clockIs('showing') },
     'the clock by itself': { said: [line, 'clock off'], then: clockIs('unforming', 'returning', 'off') },
-    'the clock coming': { said: [line] },
+    'the clock coming': takesClock ? { said: [line, 'clock off'], then: gone } : { said: [line] },
     'the clock going': { said: [line] },
   });
 }
-shakeRow('a short shake', 'shake 1.6', 'tap_dizzy', 'shake', 2600);
-shakeRow('a long shake', 'shake 3.0', 'glyph_dissolve', 'shake-long', 4200);
-shakeRow('a spin', /^spun (0\.9|1\.0)$/, 'tap_dizzy', 'spin', 5000);     // 0.9 or 1.0 by what the filter learned before
+shakeRow('a short shake', 'shake 1.6', 'tap_dizzy', 'shake', 2600, true);
+shakeRow('a long shake', 'shake 3.0', 'glyph_dissolve', 'shake-long', 4200, true);
+shakeRow('a spin', /^spun (0\.9|1\.0)$/, 'tap_dizzy', 'spin', 5000, false);     // 0.9 or 1.0 by what the filter learned before
 row('a twist', gesture('twist'), 3000, {
   ...each([...SAGE_ONLINE, ...OFFLINE], { said: ['twist 89', 'clock on'], then: m => assert.equal(st(m).clockFace.on, true) }),
   'an act playing': { said: ['twist 89', 'clock on'], then: all(playing(/^holo_tests$/), clockIs('leaving')) },   // waits for the act, unlike three taps

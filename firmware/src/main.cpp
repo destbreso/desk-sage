@@ -26,7 +26,7 @@
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 // Three taps on the glass (each within 700 ms of the last, each by the tap rule) put the clock on by hand while Sage
 // shows: Sage answers the first at once as ever, and the third cuts that answer short for the dissolve. A double tap
-// takes either clock away, the same way back.
+// or a shake (short or long) takes either clock away, the same way back, and a shake does nothing else then.
 // When the time changes while it shows, only the places that change move, made of the same glyphs (sheet 27): each
 // minute as particles, rain or decode, never the same way twice running; on the hour the particles at their biggest,
 // from the colon out; at night (the green ink) the rain, slower and softer.
@@ -1412,8 +1412,10 @@ void loop() {
     shakePending = false;
     float secs = shakeSecs;
     say("shake %.1f", secs);                       // the bridge's mind decides: dizzy, loosened into glyphs, or cross
+    if (clockWant) { clockWant = false; say("clock off"); }   // a shake takes the clock away, however it came on
+    bool sage = !clockOn();                        // with the clock on, the shake does only that
     stirred(millis());
-    if (offline) { wokenAt = millis(); playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy"); }
+    if (offline && sage) { wokenAt = millis(); playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy"); }
   }
   if (spunPending) {
     spunPending = false;
