@@ -17,12 +17,14 @@ const SAGE = new Uint8Array(readFileSync(new URL('../../firmware/data/sage.bin',
 const TESTCARD = new Uint8Array(readFileSync(new URL('../testcard/testcard.bin', import.meta.url)));
 const DASH = clockface.DASH;
 
-// a board playing Sage's art, out of the rain after its boot, with a hand on it and what it says (and when)
-function make(art = SAGE) {
+// a board playing Sage's art, out of the rain after its boot, with a hand on it and what it says (and when); for long
+// runs, without drawing
+function make(art = SAGE, { draw = true } = {}) {
   const clock = { t: 0 }, said = [], at = [];
   const b = new Board({ millis: () => clock.t, micros: () => clock.t * 1000, random: () => 0, say: l => { said.push(l); at.push(clock.t); }, inflate });
   const hand = new Hand();
   b.feel = ms => hand.reading(ms);
+  if (!draw) { b.drawFrame = () => {}; b.drawClock = () => {}; b.drawOverlay = () => {}; }
   b.setup(art);
   const run = (ms, step = 4) => { for (let i = 0; i < ms; i += step) { clock.t += step; b.loop(); } };
   const cmd = line => { b.receive(line + '\n'); run(4); };
@@ -139,9 +141,9 @@ describe('the clock', () => {
   test('C switches it, "on" and "off" say which, a, b and c set its look, anything else is refused', () => {
     const m = make();
     assert.equal(m.b.state().clockFace.look, 'c', 'seven segments at first');
-    for (const [line, reply] of [['C a', 'ok clock=off look=a time=--:--'], ['C on', 'ok clock=on look=a time=--:--'], ['C 0', 'ok clock=off look=a time=--:--'],
-      ['C', 'ok clock=on look=a time=--:--'], ['C', 'ok clock=off look=a time=--:--'], ['C 1', 'ok clock=on look=a time=--:--'], ['C b', 'ok clock=on look=b time=--:--'],
-      ['C x', 'err use: C [on|off|a|b|c]']]) {
+    for (const [line, reply] of [['C a', 'ok clock=off look=a idle=3 time=--:--'], ['C on', 'ok clock=on look=a idle=3 time=--:--'], ['C 0', 'ok clock=off look=a idle=3 time=--:--'],
+      ['C', 'ok clock=on look=a idle=3 time=--:--'], ['C', 'ok clock=off look=a idle=3 time=--:--'], ['C 1', 'ok clock=on look=a idle=3 time=--:--'], ['C b', 'ok clock=on look=b idle=3 time=--:--'],
+      ['C x', 'err use: C [on|off|a|b|c|idle <minutes>]']]) {
       m.cmd(line);
       assert.equal(m.said.at(-1), reply, line);
     }
@@ -251,6 +253,98 @@ describe('the clock', () => {
     m.hand.start('twist', m.clock.t); m.run(4000);
     assert.deepEqual(m.said.filter(l => /^(twist|clock)/.test(l)), ['twist 89'], 'told, and nothing more');
     assert.equal(m.state(), 'off');
+  });
+});
+
+describe('the clock as a screen saver', () => {
+  const told = m => m.said.filter(l => /^clock /.test(l));
+  // with the bridge there: its heartbeat every 15 s, and the acts it sends at the seconds given
+  const bridged = (m, ms, acts = {}) => {
+    for (let t = 0; t < ms; t += 1000) {
+      if (t % 15000 === 0) m.cmd('h 43200');
+      if (acts[t / 1000]) m.cmd('e ' + acts[t / 1000]);
+      m.run(1000, 20);
+    }
+  };
+
+  test('on its own, idle for 3 minutes with two fidgets played, Sage goes to the clock by itself, as by hand', () => {
+    const m = make(SAGE, { draw: false });
+    m.run(170000, 20);
+    assert.ok(m.b.idleFidgets >= 2, `${m.b.idleFidgets} fidgets in the wait`);
+    assert.deepEqual(told(m), [], 'not before 3 minutes');
+    const seen = trace(m, 20000);
+    assert.deepEqual(told(m), ['clock idle']);
+    assert.ok(seen.includes('leaving glyph_dissolve') && seen.some(k => k.startsWith('showing')), seen.join(' > '));
+    m.cmd('C');
+    assert.equal(m.said.at(-1), 'ok clock=off look=c idle=3 time=--:--');
+  });
+
+  test('with the bridge: its fidgets count, and any other act starts the wait again', () => {
+    const m = make(SAGE, { draw: false });
+    bridged(m, 200000, { 30: 'fidget', 100: 'fidget', 150: 'hello' });
+    assert.deepEqual(told(m), [], 'the hello at 150 s started it over');
+    bridged(m, 200000, { 10: 'fidget', 60: 'fidget' });
+    assert.deepEqual(told(m), ['clock idle']);
+    assert.equal(m.b.state().clockFace.by, 'idle');
+  });
+
+  test('anything happening brings Sage back from it: a mood, an act, a tap, a move, a twist', () => {
+    for (const [what, act] of [['a mood', m => m.cmd('s working')], ['an act', m => m.cmd('e hello')], ['a tap', m => m.b.sample(1.0)],
+      ['a move', m => m.hand.start('tilt-left', m.clock.t)], ['a twist', m => m.hand.start('twist', m.clock.t)], ['C', m => m.cmd('C')]]) {
+      const m = make(SAGE, { draw: false });
+      m.cmd('C idle 1');
+      bridged(m, 70000, { 1: 'fidget', 5: 'fidget' });
+      bridged(m, 10000);
+      assert.equal(m.state(), 'showing', what);
+      m.said.length = 0;
+      act(m); bridged(m, 12000);
+      assert.ok(told(m).includes('clock off') || m.said.includes('ok clock=off look=c idle=1 time=12:00'), `${what}: ${m.said}`);
+      assert.equal(m.state(), 'off', what);
+      if (what === 'a tap') assert.ok(!m.said.includes('tap'), 'the tap is spent on that alone');
+      if (what === 'a mood') assert.equal(m.b.state().playing, 'working', 'and Sage is back in that mood');
+    }
+  });
+
+  test('its fidgets while it shows are not something happening; a clock put on by hand stays through a tap and a mood', () => {
+    let m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    bridged(m, 80000, { 1: 'fidget', 5: 'fidget', 75: 'fidget' });
+    assert.equal(m.state(), 'showing');
+    m = make(SAGE, { draw: false });
+    m.cmd('h 43200'); m.cmd('C'); m.run(9000, 20);
+    m.b.sample(1.0); m.cmd('s working'); m.run(3000, 20);
+    assert.equal(m.state(), 'showing');
+    assert.deepEqual(told(m), []);
+    m.hand.start('twist', m.clock.t); m.run(12000, 20);
+    assert.deepEqual(told(m), ['clock off']);
+    assert.equal(m.state(), 'off');
+  });
+
+  test('in the night mood it does not come on by itself, and one showing when night comes goes, and Sage dozes', () => {
+    let m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    bridged(m, 20000, { 1: 'fidget', 5: 'fidget' });
+    m.cmd('s night');
+    bridged(m, 300000);
+    assert.equal(m.b.state().target, 'night');
+    assert.deepEqual(told(m), []);
+    m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    bridged(m, 80000, { 1: 'fidget', 5: 'fidget' });
+    assert.equal(m.state(), 'showing');
+    m.cmd('s night'); bridged(m, 15000);
+    assert.deepEqual(told(m), ['clock idle', 'clock off']);
+    assert.equal(m.b.state().playing, 'night');
+  });
+
+  test('C idle sets the wait, 0 for never, and its answer says it', () => {
+    const m = make(SAGE, { draw: false });
+    m.cmd('C idle 5'); assert.equal(m.said.at(-1), 'ok clock=off look=c idle=5 time=--:--');
+    m.cmd('C idle 0'); assert.equal(m.said.at(-1), 'ok clock=off look=c idle=0 time=--:--');
+    for (const bad of ['C idle', 'C idle x', 'C idle 241', 'C idle -1']) { m.cmd(bad); assert.equal(m.said.at(-1), 'err use: C idle <minutes, 0 to 240, 0 for never>', bad); }
+    m.run(600000, 20);
+    assert.ok(m.b.idleFidgets >= 2);
+    assert.deepEqual(told(m), [], 'never');
   });
 });
 

@@ -195,8 +195,10 @@ try {
   // the clock: on, in its look C and then A, an act refused while it shows, and Sage back
   {
     await untilPlaying(/^idle\(loop\)$/);
-    await expectReply('the clock\'s look', 'C c', /^ok clock=off look=c time=12:0\d$/);
-    await expectReply('the clock on', 'C', /^ok clock=on look=c time=12:0\d$/);
+    await expectReply('the clock\'s look', 'C c', /^ok clock=off look=c idle=3 time=12:0\d$/);
+    await expectReply('the clock\'s idle wait', 'C idle 1', /^ok clock=off look=c idle=1 time=12:0\d$/);
+    await expectReply('the clock\'s idle wait back', 'C idle 3', /^ok clock=off look=c idle=3 time=12:0\d$/);
+    await expectReply('the clock on', 'C', /^ok clock=on look=c idle=3 time=12:0\d$/);
     await expectReply('no act while the clock shows', 'e hello', /^err the clock is showing$/);
     await sleep(9000);                                    // the dissolve (4 s), and the time forming (2.7 s)
     const at = (await q.ask('C c')).match(/time=12:0(\d)/), time = [1, 2, 0, at ? +at[1] : 0];
@@ -204,7 +206,7 @@ try {
     await q.ask('C a');
     await sleep(1500);
     compareClock('the clock, look A, as the emulator builds it', await panel(), 0, time, 96 + 24 * 60);
-    await expectReply('the clock off', 'C off', /^ok clock=off look=a time=12:0\d$/);
+    await expectReply('the clock off', 'C off', /^ok clock=off look=a idle=3 time=12:0\d$/);
     await sleep(9000);                                    // the time falling apart (2.7 s), and Sage forming (4 s)
     const c = await capture();
     compare('Sage back after the clock', c.pic, 'idle');

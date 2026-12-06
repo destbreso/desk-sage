@@ -20,6 +20,10 @@
 // (the bridge's moods, and night with its dimming, the ink then green), no act plays ("e" answers that the clock is
 // showing), a tap is neither answered nor told, the corner marks say what the hidden mood would, and Sage comes back
 // in the mood it is in by then. A turn asked for during a transition waits for its end.
+// It also comes on by itself, as a screen saver: in the idle mood with nothing happening for a while (3 minutes at
+// first, "C idle"), once at least two of its fidgets have played. Then anything happening brings Sage back: a mood
+// other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
+// clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 //
 // Serial protocol (115200, newline-terminated), answered with "ok ..." or "err ...":
 //   s <mood>          head to a mood: idle working alert done waiting longhaul night ...
@@ -40,7 +44,9 @@
 //                     no reply. Any command counts as hearing from the bridge.
 //   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
 //                     a, b or c sets its look (stacked digits, one line, seven segments; c at first), kept on the board.
-//                     Answered "ok clock=<on|off> look=<a|b|c> time=<HH:MM|--:-->"
+//   C idle <minutes>  how long it idles before the clock comes on by itself, 0 to 240, 0 for never (3 at first), kept
+//                     with the look. Both answered "ok clock=<off|on|idle> look=<a|b|c> idle=<minutes>
+//                     time=<HH:MM|--:-->", clock=idle when it came on by itself
 //   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height, the cores
 //                     drawing and where their rows meet, frames kept drawn, and free memory
 //   K                 checksum every instruction frame, drawn without the body colour: "k <frame> <crc32>"
@@ -51,7 +57,8 @@
 //                     then restart. "w" alone forgets them.
 // The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
 // "spun <turns>" when it was spun on the desk three quarters of a turn or more, "twist <degrees>" when it was
-// twisted a quarter out and back and let go, with how far it went out (then "clock on" or "clock off"), and
+// twisted a quarter out and back and let go, with how far it went out (then "clock on" or "clock off"; "clock idle"
+// when it comes on by itself, "clock off" when something brings Sage back), and
 // "shake <seconds>" when it has been moved hard for one to three seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
 // twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
 // seconds the rain's dissolve and form. Moved or
@@ -443,11 +450,17 @@ static float fps = 0;
 // The clock's state (the clock itself is further down): from the turn that starts it until Sage has formed again.
 enum ClockState : uint8_t { CLOCK_OFF, CLOCK_LEAVING, CLOCK_FORMING, CLOCK_SHOWING, CLOCK_UNFORMING, CLOCK_RETURNING };
 static ClockState clockState = CLOCK_OFF;
+static bool clockWant = false, clockByHand = true;  // wanted on, and by a hand (a twist or "C") or else by itself, idle
+static uint32_t idleSince = 0; static int idleFidgets = 0;   // the idle wait: since when, and the fidgets played in it
 static bool clockOn() { return clockState != CLOCK_OFF; }
 static bool clockCovers() { return clockState >= CLOCK_FORMING; }    // the clock, not the player, is on the screen
 
 static void say(const char* fmt, ...);   // below, with the link code
-static void startSeq(int s) { curSeq = s; seqStart = millis(); lastFrame = -1; A.srcs[A.src[s]].used = seqStart; }
+static void startSeq(int s) {
+  curSeq = s; seqStart = millis(); lastFrame = -1; A.srcs[A.src[s]].used = seqStart;
+  // for the idle clock a fidget is idling, any other act something happening
+  if (A.kind[s] == EVENT) { if (A.name[s].startsWith("fidget_")) idleFidgets++; else { idleSince = seqStart; idleFidgets = 0; } }
+}
 static int nextHop(int a, int b) {
   if (A.transOf[a][b] >= 0) return A.transOf[a][b];
   if (A.base[a] != a) return A.transOf[a][A.base[a]];
@@ -743,7 +756,7 @@ static void drawOfflineMark(uint32_t now) {
 // second (and when the colon blinks).
 constexpr uint32_t CLOCK_FORM_TICKS = 64, CLOCK_UNFORM_TICKS = 64;    // as long as glyph_form takes to form Sage
 constexpr double CLOCK_RAIN = 0.25;                                   // the rain behind the time (sheet 25)
-static bool clockWant = false;
+constexpr int IDLE_FIDGETS = 2;                  // played before the clock comes on by itself
 static uint8_t clockLook = 2;                    // 0 a, 1 b, 2 c (seven segments, the default); Preferences "clock"
 static int clockSeq = -1;                        // the act it waits on: the dissolve on the way in, the form on the way out
 static uint32_t clockRainAt = 0, clockRain0 = 0, clockPhase = 0;    // the rain's time: started when, from what; the phase's first tick
@@ -751,8 +764,25 @@ static clockface::Face* face = nullptr;          // in PSRAM, as is the frame it
 static uint8_t* clockOut = nullptr;
 static bool clockReady() { return face && face->found > 0; }
 static uint32_t clockTick(uint32_t now) { return (clockRain0 + uint32_t(uint64_t(now - clockRainAt) * A.fps / 1000)) & ~1u; }
-static void clockLoad() { Preferences pr; pr.begin("clock", true); clockLook = pr.getUChar("look", 2); pr.end(); if (clockLook > 2) clockLook = 2; }
-static void clockSave() { Preferences pr; pr.begin("clock", false); pr.putUChar("look", clockLook); pr.end(); }
+static uint8_t clockIdleMin = 3;                 // idle this long, in minutes, and it comes on by itself; 0 never
+static void clockLoad() {
+  Preferences pr; pr.begin("clock", true); clockLook = pr.getUChar("look", 2); clockIdleMin = pr.getUChar("idle", 3); pr.end();
+  if (clockLook > 2) clockLook = 2;
+  if (clockIdleMin > 240) clockIdleMin = 3;
+}
+static void clockSave() { Preferences pr; pr.begin("clock", false); pr.putUChar("look", clockLook); pr.putUChar("idle", clockIdleMin); pr.end(); }
+// something happened: the idle wait starts over, and a clock that came on by itself goes
+static void stirred(uint32_t now) {
+  idleSince = now; idleFidgets = 0;
+  if (clockWant && !clockByHand) { clockWant = false; say("clock off"); }
+}
+// the clock as a screen saver, each pass of the loop: on by itself after the idle wait, off as soon as it is not idle
+static void idleClock(uint32_t now) {
+  if (demo || curMood != target || A.moodName[target] != "idle") return stirred(now);
+  if (!clockWant && clockState == CLOCK_OFF && clockIdleMin && clockReady() && idleFidgets >= IDLE_FIDGETS && now - idleSince >= clockIdleMin * 60000UL) {
+    clockWant = true; clockByHand = false; say("clock idle");
+  }
+}
 // The time it shows: the internet's, else the bridge's heartbeat; false with neither. ms: into the second, for the colon.
 static bool timeNow(uint32_t now, int& hh, int& mm, int& ms) {
   struct tm t;
@@ -847,7 +877,7 @@ static void clockReply() {
   clockNow(millis(), chars, colon);
   auto c = [&](int p) { return chars[p] == clockface::DASH ? '-' : char('0' + chars[p]); };
   char t[6] = {c(0), c(1), ':', c(2), c(3), 0};
-  say("ok clock=%s look=%c time=%s", clockWant ? "on" : "off", 'a' + clockLook, t);
+  say("ok clock=%s look=%c idle=%u time=%s", !clockWant ? "off" : clockByHand ? "on" : "idle", 'a' + clockLook, (unsigned)clockIdleMin, t);
 }
 
 // ---------- corner extras ----------
@@ -950,15 +980,25 @@ static void handleLine(String ln, bool fromNet = false) {
   }
   if (cmd == 'e') {
     demo = false;
-    if (clockOn()) { say("err the clock is showing"); return; }
+    if (clockOn()) {                               // an act brings Sage back from a clock that came on by itself
+      if (!arg.startsWith("fidget")) stirred(millis());
+      say("err the clock is showing"); return;
+    }
     if (!playEvent(arg)) { say("err unknown event"); return; }
     return reply();
   }
   if (cmd == 'C') {
-    if (arg == "a" || arg == "b" || arg == "c") { clockLook = arg[0] - 'a'; clockSave(); }
-    else if (arg.length() && arg != "on" && arg != "off" && arg != "1" && arg != "0") { say("err use: C [on|off|a|b|c]"); return; }
+    if (arg.startsWith("idle")) {
+      String v = arg.substring(4); v.trim();
+      bool ok = v.length() >= 1 && v.length() <= 3;
+      for (unsigned i = 0; i < v.length(); i++) ok = ok && isDigit(v[i]);
+      if (!ok || v.toInt() > 240) { say("err use: C idle <minutes, 0 to 240, 0 for never>"); return; }
+      clockIdleMin = v.toInt(); clockSave();
+    }
+    else if (arg == "a" || arg == "b" || arg == "c") { clockLook = arg[0] - 'a'; clockSave(); }
+    else if (arg.length() && arg != "on" && arg != "off" && arg != "1" && arg != "0") { say("err use: C [on|off|a|b|c|idle <minutes>]"); return; }
     else if (!clockReady()) { say("err the art has none of the rain's glyphs: no clock"); return; }
-    else clockWant = arg.length() ? arg == "on" || arg == "1" : !clockWant;
+    else { clockWant = arg.length() ? arg == "on" || arg == "1" : !clockWant; clockByHand = true; idleSince = millis(); idleFidgets = 0; }
     return clockReply();
   }
   if (cmd == 'o') {
@@ -1275,27 +1315,32 @@ void loop() {
       say("tap");                                  // the bridge decides what a tap means, and its mind what plays
       if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
     }
+    stirred(millis());                             // a clock that came on by itself goes, and the tap is spent on that
   }
   if (twistPending) {
     twistPending = false;
     say("twist %.0f", (float)twistDeg);            // twisted a quarter out and back and let go: the clock's knob
-    if (clockReady()) { clockWant = !clockWant; say(clockWant ? "clock on" : "clock off"); }
+    idleSince = millis(); idleFidgets = 0;
+    if (clockReady()) { clockWant = !clockWant; clockByHand = true; say(clockWant ? "clock on" : "clock off"); }
   }
   if (shakePending) {
     shakePending = false;
     float secs = shakeSecs;
     say("shake %.1f", secs);                       // the bridge's mind decides: dizzy, loosened into glyphs, or cross
+    stirred(millis());
     if (offline) { wokenAt = millis(); playEvent(secs >= 3 ? "glyph_dissolve" : "tap_dizzy"); }
   }
   if (spunPending) {
     spunPending = false;
     say("spun %.1f", (float)spunTurns);            // the bridge's mind decides: dizzy, or cross if overdone
+    stirred(millis());
     if (offline) { wokenAt = millis(); playEvent("tap_dizzy"); }
   }
   if (movedPending) {
     movedPending = false;
     float g = movedPeak;
     say("moved %.2f", g);                          // the bridge's mind decides; asleep, it wakes, crosser the harder
+    stirred(millis());
     if (offline) {
       bool was = asleep(millis());
       wokenAt = millis();
@@ -1306,6 +1351,7 @@ void loop() {
   runDemo(now);
   runOffline(now);
   autoBehaviour(now);
+  idleClock(now);
   clockStep(now);
   backlight(now);
 

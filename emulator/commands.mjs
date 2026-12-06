@@ -12,6 +12,7 @@ export const COMMANDS = [
   { key: 'c', syntax: 'c <RRGGBB>', hint: true, what: 'Fades its body colour to this one in about a second.', example: 'c 3D8BFF' },
   { key: 'h', syntax: 'h <seconds>', hint: true, what: "The bridge's heartbeat: the time of day in seconds since midnight. Its night is from 00:00 to 08:00.", example: 'h 43200' },
   { key: 'C', syntax: 'C [on|off|a|b|c]', hint: true, what: 'The clock. Alone it goes from Sage to the clock or back, as a twist does; on and off say which; a, b or c sets its look (stacked, one line, seven segments).', example: 'C' },
+  { key: 'C', syntax: 'C idle <minutes>', hint: true, what: 'How long Sage idles, with two fidgets played, before the clock comes on by itself; 0 for never (3 at first).', example: 'C idle 1' },
   { key: 'X', syntax: 'X', what: 'As if the glass were tapped.', example: 'X' },
   { key: 'T', syntax: 'T <g>', hint: true, what: 'The tap threshold in g, from 0.05 to 4 (0.35 at boot).', example: 'T 0.5' },
   { key: 'i', syntax: 'i', what: 'The motion sensor: its peak jolt in the last 4 s, the taps, the threshold.', example: 'i' },

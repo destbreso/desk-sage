@@ -50,8 +50,10 @@ Extras for debugging:  GET /status   POST /cmd  (body: a raw command such as "s 
                        made by tools/export_frames.py --clip, sent to the board over Wi-Fi first)
                        GET /sound    POST /sound (body: on | off | toggle | play <moment>)
 The board's clock goes through POST /cmd too: "C" goes from Sage to the clock or back (as a twist of the cube does, a
-quarter out and back), "C on" or "C off" says which, and "C a", "C b" or "C c" sets its look, which the board keeps. The
-board says "twist <degrees>" and "clock on" or "clock off" when it is twisted; the bridge only logs them for now.
+quarter out and back), "C on" or "C off" says which, "C a", "C b" or "C c" sets its look, and "C idle <minutes>" how long
+Sage idles before the clock comes on by itself (0 for never), both kept by the board. The board says "twist <degrees>"
+and "clock on" or "clock off" when it is twisted, "clock idle" when it comes on by itself and "clock off" when something
+brings Sage back; the bridge only logs them for now.
 Install as a login item with tools/install_bridge.sh.
 
 Without a board: python3 tools/buddy_bridge.py --emulator (or "emulator": true in config.json) drives the
