@@ -12,6 +12,15 @@
 // played only if the art holds it: the rain's (glyph_form, glyph_dissolve), hello, the offline answers to a touch
 // (tap_dizzy, cam_wake, sulk) and balance, the poses a lean is drawn from.
 //
+// The clock (sheet 25; clock.h draws it): a quarter turn of the cube on the desk, let go, or "C", goes from Sage to the
+// clock and back. Sage comes apart into the rain (glyph_dissolve), the rain forms the time from the colon out, and the
+// time shows with the rain falling behind and its colon blinking; back, the time falls apart into the rain and Sage
+// forms out of it (glyph_form). The time is the internet's (NTP, with a time zone saved) or else the bridge's
+// heartbeat; with neither it shows --:-- rather than invent one. While the clock is on, the player goes on underneath
+// (the bridge's moods, and night with its dimming, the ink then green), no act plays ("e" answers that the clock is
+// showing), a tap is neither answered nor told, the corner marks say what the hidden mood would, and Sage comes back
+// in the mood it is in by then. A turn asked for during a transition waits for its end.
+//
 // Serial protocol (115200, newline-terminated), answered with "ok ..." or "err ...":
 //   s <mood>          head to a mood: idle working alert done waiting longhaul night ...
 //   s demo            showcase every mood and every act of the art, in turn, on a loop
@@ -29,6 +38,9 @@
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
+//   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a quarter turn does; on and off (or 1 and 0) say which;
+//                     a, b or c sets its look (stacked digits, one line, seven segments; c at first), kept on the board.
+//                     Answered "ok clock=<on|off> look=<a|b|c> time=<HH:MM|--:-->"
 //   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height, the cores
 //                     drawing and where their rows meet, frames kept drawn, and free memory
 //   K                 checksum every instruction frame, drawn without the body colour: "k <frame> <crc32>"
@@ -38,7 +50,8 @@
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
 // The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
-// "spun <turns>" when it was spun on the desk three quarters of a turn or more, and
+// "spun <turns>" when it was spun on the desk three quarters of a turn or more, "quarter <degrees>" when it was
+// turned a quarter and let go (then "clock on" or "clock off", whichever it went to), and
 // "shake <seconds>" when it has been moved hard for one to three seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
 // twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
 // seconds the rain's dissolve and form. Moved or
@@ -87,6 +100,7 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <time.h>
+#include <sys/time.h>
 #include <stdarg.h>
 #include <WebServer.h>
 #include <Update.h>
@@ -102,6 +116,7 @@
 #include "packed.h"
 #include "antenna.h"
 #include "motion.h"
+#include "clock.h"
 
 constexpr int PIN_SCLK = 40, PIN_MOSI = 41, PIN_DC = 38, PIN_CS = 39, PIN_RST = 42, PIN_BL = 20;
 constexpr bool PRISM_MIRROR = true;  // rotations 4–7 are mirrored for the prism
@@ -425,6 +440,11 @@ static int moodAfter = -1;   // a mood asked for while an act waits that has non
 static uint32_t seqStart = 0, loopSince = 0, nextFidget = 0;
 static int lastFrame = -1;
 static float fps = 0;
+// The clock's state (the clock itself is further down): from the turn that starts it until Sage has formed again.
+enum ClockState : uint8_t { CLOCK_OFF, CLOCK_LEAVING, CLOCK_FORMING, CLOCK_SHOWING, CLOCK_UNFORMING, CLOCK_RETURNING };
+static ClockState clockState = CLOCK_OFF;
+static bool clockOn() { return clockState != CLOCK_OFF; }
+static bool clockCovers() { return clockState >= CLOCK_FORMING; }    // the clock, not the player, is on the screen
 
 static void say(const char* fmt, ...);   // below, with the link code
 static void startSeq(int s) { curSeq = s; seqStart = millis(); lastFrame = -1; A.srcs[A.src[s]].used = seqStart; }
@@ -490,6 +510,7 @@ static String lastTapAct, lastFidgetAct;
 // "tap" and "fidget" are the board's own choice (pickAct); any other name is an act, or resolves per mood to the
 // one drawn for it (name_<mood>). `then` is an act to go on to at once after it. False if there is no such act.
 static bool playEvent(String n, int then = -1) {
+  if (clockOn()) return false;                                         // the clock queues its own two acts (clockStep)
   if (n == "tap") n = pickAct("tap_", "tap_dizzy", lastTapAct);      // dizzy is its patience run out, not an answer to a tap
   else if (n == "fidget") n = pickAct("fidget_", "", lastFidgetAct);
   if (!n.length()) return false;
@@ -596,8 +617,8 @@ static bool imuInit() {
 static motion::Motion mo;
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
-static volatile bool shakePending = false, movedPending = false, spunPending = false;
-static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0;
+static volatile bool shakePending = false, movedPending = false, spunPending = false, quarterPending = false;
+static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, quarterDeg = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
   for (;;) {
@@ -614,6 +635,7 @@ static void imuTask(void*) {
       if (mo.shakePending) { shakeSecs = mo.shakeSecs; shakePending = true; mo.shakePending = false; }
       if (mo.movedPending) { movedPeak = mo.movedPeak; movedPending = true; mo.movedPending = false; }
       if (mo.spunPending) { spunTurns = mo.spunTurns; spunPending = true; mo.spunPending = false; }
+      if (mo.quarterPending) { quarterDeg = mo.quarterDeg; quarterPending = true; mo.quarterPending = false; }
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
@@ -714,22 +736,137 @@ static void drawOfflineMark(uint32_t now) {
   fb.fillRoundRect(220, 219, 4, 16, 1, c);            // socket
 }
 
+// ---------- the clock (sheet 25) ----------
+// What clock.h needs and what goes round it: the time, the look, the two acts of the art it waits on, and the frame
+// it builds each time the rain moves. The rain keeps its own time on twos (as the art's glyph acts do), carried on from
+// where glyph_dissolve left it, and each phase starts at one of its ticks, so a frame is built at most 12 times a
+// second (and when the colon blinks).
+constexpr uint32_t CLOCK_FORM_TICKS = 64, CLOCK_UNFORM_TICKS = 64;    // as long as glyph_form takes to form Sage
+constexpr double CLOCK_RAIN = 0.25;                                   // the rain behind the time (sheet 25)
+static bool clockWant = false;
+static uint8_t clockLook = 2;                    // 0 a, 1 b, 2 c (seven segments, the default); Preferences "clock"
+static int clockSeq = -1;                        // the act it waits on: the dissolve on the way in, the form on the way out
+static uint32_t clockRainAt = 0, clockRain0 = 0, clockPhase = 0;    // the rain's time: started when, from what; the phase's first tick
+static clockface::Face* face = nullptr;          // in PSRAM, as is the frame it builds
+static uint8_t* clockOut = nullptr;
+static bool clockReady() { return face && face->found > 0; }
+static uint32_t clockTick(uint32_t now) { return (clockRain0 + uint32_t(uint64_t(now - clockRainAt) * A.fps / 1000)) & ~1u; }
+static void clockLoad() { Preferences pr; pr.begin("clock", true); clockLook = pr.getUChar("look", 2); pr.end(); if (clockLook > 2) clockLook = 2; }
+static void clockSave() { Preferences pr; pr.begin("clock", false); pr.putUChar("look", clockLook); pr.end(); }
+// The time it shows: the internet's, else the bridge's heartbeat; false with neither. ms: into the second, for the colon.
+static bool timeNow(uint32_t now, int& hh, int& mm, int& ms) {
+  struct tm t;
+  if (tzRule.length() && getLocalTime(&t, 0)) {
+    struct timeval tv; gettimeofday(&tv, nullptr);
+    hh = t.tm_hour; mm = t.tm_min; ms = tv.tv_usec / 1000;
+    return true;
+  }
+  if (clockBase < 0) return false;
+  uint32_t el = now - clockAt, sec = (uint32_t(clockBase) + el / 1000) % 86400;
+  hh = sec / 3600; mm = sec / 60 % 60; ms = el % 1000;
+  return true;
+}
+static void clockForm(uint32_t now, bool fresh, uint32_t rain0) {
+  if (fresh) { clockRainAt = now; clockRain0 = rain0; }
+  clockState = CLOCK_FORMING; clockPhase = clockTick(now);
+}
+// an act of the art queued for the clock, as playEvent() queues one, with nothing chained after it
+static void clockQueue(int e) {
+  pendingEvent = e; pendingThen = -1; follow = -1;
+  if (target != A.from[e]) setTarget(A.from[e]); else if (A.kind[curSeq] == LOOP) settle(curMood);
+}
+// Each pass of the loop: on to the next phase when the one under way is over. The end of the dissolve is caught where
+// the loop ends a sequence (clockLeft).
+static void clockStep(uint32_t now) {
+  uint32_t tp = clockState >= CLOCK_FORMING ? clockTick(now) - clockPhase : 0;
+  switch (clockState) {
+    case CLOCK_OFF: {
+      if (!clockWant) break;
+      int e = eventIndex("glyph_dissolve");
+      if (e < 0) { clockForm(now, true, 0); break; }                // none drawn: the rain forms the time at once
+      clockSeq = e; clockState = CLOCK_LEAVING;
+      if (curSeq == e) { pendingEvent = -1; pendingThen = -1; follow = -1; break; }   // already going (the bridge gone): the time after it, not Sage
+      clockQueue(e);
+      break;
+    }
+    case CLOCK_LEAVING:
+      if (curSeq != clockSeq && pendingEvent != clockSeq) clockForm(now, true, 0);    // the dissolve was lost: form at once
+      break;
+    case CLOCK_FORMING:
+      if (tp >= CLOCK_FORM_TICKS) { clockState = clockWant ? CLOCK_SHOWING : CLOCK_UNFORMING; clockPhase = clockTick(now); }
+      break;
+    case CLOCK_SHOWING:
+      if (!clockWant) { clockState = CLOCK_UNFORMING; clockPhase = clockTick(now); }
+      break;
+    case CLOCK_UNFORMING: {
+      if (tp < CLOCK_UNFORM_TICKS) break;
+      if (clockWant) { clockForm(now, false, 0); break; }
+      int e = eventIndex("glyph_form"), back = target;
+      if (e < 0) { clockState = CLOCK_OFF; break; }                 // none drawn: Sage is back at once
+      clockSeq = e; clockState = CLOCK_RETURNING;
+      clockQueue(e);
+      if (back != A.from[e]) moodAfter = back;                       // then on to the mood it is in
+      break;
+    }
+    case CLOCK_RETURNING:                                            // the rain holds until Sage's form starts
+      if (curSeq == clockSeq || pendingEvent != clockSeq) clockState = CLOCK_OFF;
+      break;
+  }
+}
+// sequence s has played to its end: if it was the dissolve, the time forms where its rain left off
+static void clockLeft(int s, uint32_t now) {
+  if (clockState == CLOCK_LEAVING && s == clockSeq) clockForm(now, true, A.len[s] & ~1u);
+}
+// what the clock shows now: the four places, the colon, and what changes the frame (the rain's tick and the colon)
+static int clockNow(uint32_t now, int8_t chars[4], bool& colon) {
+  int hh, mm, ms;
+  bool known = timeNow(now, hh, mm, ms);
+  if (known) { chars[0] = hh / 10; chars[1] = hh % 10; chars[2] = mm / 10; chars[3] = mm % 10; }
+  else chars[0] = chars[1] = chars[2] = chars[3] = clockface::DASH;
+  colon = !known || ms < 500;                                        // it blinks with the seconds; with no time, it stays
+  return 0x40000000 | int(((clockTick(now) << 1) | (colon ? 1 : 0)) & 0x3FFFFFFF);    // never a frame of the art's
+}
+static void drawClock(uint32_t now) {
+  int8_t chars[4]; bool colon;
+  clockNow(now, chars, colon);
+  namespace cf = clockface;
+  double tp = clockTick(now) - clockPhase, reveal = 1, rain = CLOCK_RAIN;
+  int mode = cf::FULL;
+  if (clockState == CLOCK_FORMING) {                                 // as glyph_form forms Sage, down to the clock's rain
+    mode = cf::FORM; reveal = cf::q(cf::ease(cf::seg(tp, 0, CLOCK_FORM_TICKS)), 0.02); rain = cf::q(0.9 - 0.65 * cf::seg(tp, 0, CLOCK_FORM_TICKS), 0.05);
+  } else if (clockState == CLOCK_UNFORMING) {
+    mode = cf::DISSOLVE; reveal = cf::q(1 - cf::ease(cf::seg(tp, 0, CLOCK_UNFORM_TICKS)), 0.02); rain = cf::q(0.25 + 0.65 * cf::seg(tp, 0, CLOCK_UNFORM_TICKS), 0.05);
+  } else if (clockState == CLOCK_RETURNING) { mode = cf::DISSOLVE; reveal = 0; rain = 0.9; }
+  cf::read(*face, clockLook, chars, colon);
+  uint32_t n = cf::frame(*face, clockOut, mode, reveal, rain, A.moodName[target] == "night", clockTick(now));
+  glyphs::draw((uint16_t*)fb.getBuffer(), A.srcs[0].atlas, clockOut, n);
+  cv.anchored = false;
+}
+static void clockReply() {
+  int8_t chars[4]; bool colon;
+  clockNow(millis(), chars, colon);
+  auto c = [&](int p) { return chars[p] == clockface::DASH ? '-' : char('0' + chars[p]); };
+  char t[6] = {c(0), c(1), ':', c(2), c(3), 0};
+  say("ok clock=%s look=%c time=%s", clockWant ? "on" : "off", 'a' + clockLook, t);
+}
+
 // ---------- corner extras ----------
 // Small marks drawn over the animation so nothing is hidden when several sessions are busy:
 //   bottom-left  three bouncing dots: something is working in the background
 //   top-left     amber dots, one per session waiting on you (when more than the mood can show)
 //   top-right    a twinkling sparkle: something finished that you haven't looked at yet
 static uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return lgfx::color565(r, g, b); }
+// Each mark shows only where the mood does not already say it; over the clock no mood shows, so every mark does.
 static bool overlayVisible() {
   if (cornerMark(millis())) return true;
   const String& m = A.moodName[target];
-  bool workingMood = m == "working" || m == "longhaul", alertMood = m == "alert" || m == "waiting";
-  return (ovWorking > 0 && !workingMood) || ovWaiting >= 2 || (ovWaiting >= 1 && !alertMood) || (ovUnseen > 0 && m != "done");
+  bool shown = !clockCovers(), workingMood = shown && (m == "working" || m == "longhaul"), alertMood = shown && (m == "alert" || m == "waiting");
+  return (ovWorking > 0 && !workingMood) || ovWaiting >= 2 || (ovWaiting >= 1 && !alertMood) || (ovUnseen > 0 && !(shown && m == "done"));
 }
 static void drawOverlay(uint32_t now) {
   if (cornerMark(now)) drawOfflineMark(now);
   const String& m = A.moodName[target];
-  bool workingMood = m == "working" || m == "longhaul", alertMood = m == "alert" || m == "waiting";
+  bool shown = !clockCovers(), workingMood = shown && (m == "working" || m == "longhaul"), alertMood = shown && (m == "alert" || m == "waiting");
   float t = now / 1000.f;
   if (ovWorking > 0 && !workingMood) {
     for (int i = 0; i < 3; i++) {
@@ -741,7 +878,7 @@ static void drawOverlay(uint32_t now) {
     float pulse = 0.6f + 0.4f * sinf(t * 5);
     for (int i = 0; i < min(ovWaiting, 5); i++) fb.fillCircle(14 + i * 11, 14, 3.5f, rgb(255 * pulse, 181 * pulse, 71 * pulse));
   }
-  if (ovUnseen > 0 && m != "done") {
+  if (ovUnseen > 0 && !(shown && m == "done")) {
     for (int k = 0; k < min(ovUnseen, 2); k++) {
       float s = (k ? 4.f : 6.f) * (0.75f + 0.25f * sinf(t * 4 + k * 2));
       int x = 224 - k * 13, y = 16 + k * 6;
@@ -813,8 +950,16 @@ static void handleLine(String ln, bool fromNet = false) {
   }
   if (cmd == 'e') {
     demo = false;
+    if (clockOn()) { say("err the clock is showing"); return; }
     if (!playEvent(arg)) { say("err unknown event"); return; }
     return reply();
+  }
+  if (cmd == 'C') {
+    if (arg == "a" || arg == "b" || arg == "c") { clockLook = arg[0] - 'a'; clockSave(); }
+    else if (arg.length() && arg != "on" && arg != "off" && arg != "1" && arg != "0") { say("err use: C [on|off|a|b|c]"); return; }
+    else if (!clockReady()) { say("err the art has none of the rain's glyphs: no clock"); return; }
+    else clockWant = arg.length() ? arg == "on" || arg == "1" : !clockWant;
+    return clockReply();
   }
   if (cmd == 'o') {
     int w = 0, a = 0, u = 0;
@@ -1103,8 +1248,13 @@ void setup() {
   }
   A.ok = true;
   startDrawer();
+  void* mem = heap_caps_malloc(sizeof(clockface::Face), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  clockOut = (uint8_t*)heap_caps_malloc(clockface::FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (mem && clockOut) { face = new (mem) clockface::Face(); clockface::learn(*face, A.srcs[0].atlas); }
+  clockLoad();
   allocKept();
   Serial.printf("sage ready: %u moods, %u sequences, %u frames\n", A.nMoods, A.nSeqs, A.nFrames);
+  Serial.printf("clock: %d of the rain's %d glyphs in the art\n", face ? face->found : 0, clockcells::RAIN);
   randomSeed(esp_random());
   if (imuInit()) { xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 2, nullptr, 0); Serial.println("imu ready"); }
   else Serial.println("imu not found");
@@ -1121,8 +1271,15 @@ void loop() {
   if (!A.ok) { delay(20); return; }
   if (tapPending) {
     tapPending = false;
-    say("tap");                                    // the bridge decides what a tap means, and its mind what plays
-    if (offline) { wokenAt = millis(); playEvent("tap"); }    // on its own, it answers itself, and is awake a while
+    if (!clockOn()) {                              // the clock takes no taps: none is answered, none told
+      say("tap");                                  // the bridge decides what a tap means, and its mind what plays
+      if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
+    }
+  }
+  if (quarterPending) {
+    quarterPending = false;
+    say("quarter %.0f", (float)quarterDeg);        // turned a quarter on the desk and let go: the clock's dial
+    if (clockReady()) { clockWant = !clockWant; say(clockWant ? "clock on" : "clock off"); }
   }
   if (shakePending) {
     shakePending = false;
@@ -1149,11 +1306,12 @@ void loop() {
   runDemo(now);
   runOffline(now);
   autoBehaviour(now);
+  clockStep(now);
   backlight(now);
 
   int32_t age = int32_t(now - seqStart);         // signed: something started after 'now' is age 0, not 49 days
   uint32_t tick = age > 0 ? uint32_t(age) * A.fps / 1000 : 0;
-  if (A.kind[curSeq] != LOOP && tick >= A.len[curSeq]) { settle(A.to[curSeq]); tick = 0; }
+  if (A.kind[curSeq] != LOOP && tick >= A.len[curSeq]) { clockLeft(curSeq, now); settle(A.to[curSeq]); tick = 0; }
   uint32_t pos = A.kind[curSeq] == LOOP ? tick % A.len[curSeq] : min<uint32_t>(tick, A.len[curSeq] - 1);
   uint16_t idx = rd16(A.seq[curSeq] + 2 * pos);
   // fade the body colour toward its goal (~1 s), redrawing as it changes
@@ -1173,9 +1331,9 @@ void loop() {
   static bool balancing = false; static uint32_t settledAt = 0;
   float l = lean, lv = leanRate, sl = slide, pl = balanceBoth ? (float)pitch : 0, pv = balanceBoth ? (float)pitchRate : 0;
   float tl = balanceTurn ? (float)turn : 0, tv = balanceTurn ? (float)turnRate : 0;
-  if (balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3 || fabsf(pl) >= 2 || fabsf(pv) >= 40 || fabsf(tl) >= 4 || fabsf(tv) >= 60)) {
+  if (!clockOn() && balanceSeq >= 0 && (fabsf(l) >= 2 || fabsf(lv) >= 40 || fabsf(sl) >= 3 || fabsf(pl) >= 2 || fabsf(pv) >= 40 || fabsf(tl) >= 4 || fabsf(tv) >= 60)) {
     balancing = true; settledAt = now;
-  } else if (balancing && now - settledAt > 300) balancing = false;
+  } else if (balancing && (clockOn() || now - settledAt > 300)) balancing = false;    // with the clock on, its body does not answer
   uint8_t src = A.src[curSeq];
   if (balancing) {                               // the axis that moves it most (a turn counts half: its range is wider)
     int axis = fabsf(pl) > fabsf(l) ? 1 : 0;
@@ -1185,18 +1343,20 @@ void loop() {
     src = A.src[balanceSeq]; idx = rd16(A.seq[balanceSeq] + 2 * (axis * 3 * BALANCE_STEPS + 3 * k + m));
   }
   int frame = (src << 16) | idx;
+  bool clockShown = clockCovers();
+  if (clockShown) { int8_t chars[4]; bool colon; frame = clockNow(now, chars, colon); }
   static int drawnShift = 0;
-  int shift = fabsf(sl) < 2 ? 0 : int(lroundf(sl));
+  int shift = clockOn() || fabsf(sl) < 2 ? 0 : int(lroundf(sl));
   if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick) || shift != drawnShift) {
     drawnShift = shift;
     lastOverlayTick = overlayTick;
     uint32_t began = micros();
-    drawFrame(src, idx);
+    if (clockShown) drawClock(now); else drawFrame(src, idx);
     if (shift) { rollPicture(shift); cv.anchorX += shift * 16; }
     drawAntenna(ant);
     uint32_t took = micros() - began;
     slowestDraw = max(slowestDraw, took / 1000.f);
-    if (frameLog) Serial.printf("fd %s %u %lu\n", A.name[curSeq].c_str(), (unsigned)idx, (unsigned long)took);
+    if (frameLog) Serial.printf("fd %s %u %lu\n", clockShown ? "clock" : A.name[curSeq].c_str(), clockShown ? unsigned(clockTick(now)) : unsigned(idx), (unsigned long)took);
     if (ov) drawOverlay(now);
     fb.pushSprite(0, 0);
     lastFrame = frame; lastAntenna = ant;

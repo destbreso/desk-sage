@@ -1,8 +1,9 @@
 // The real firmware in Espressif's QEMU, driven over UART0 as the bridge drives the board: it boots, reads the art
 // partition, forms out of the rain, shows its antenna dark with no bridge, answers every command of the protocol,
-// plays every mood and some of each kind of act, chooses its own taps, goes offline after a minute of silence and
-// says hello when the bridge is back. At each moment QEMU's virtual panel is set against the emulator's board drawing
-// the same art (the frame of that sequence, and antenna step, closest to it), within the bake's tolerance.
+// plays every mood and some of each kind of act, chooses its own taps, shows the clock in two looks and goes back to
+// Sage, goes offline after a minute of silence and says hello when the bridge is back. At each moment QEMU's virtual
+// panel is set against the emulator's board drawing the same art (the frame of that sequence, and antenna step,
+// closest to it), within the bake's tolerance; the clock against the emulator's clock frames, which it must equal.
 //
 //   node tools/qemu/check.mjs [--no-build] [--sheet out.png]
 // It builds and writes the image first (tools/qemu/run.sh image) unless --no-build. About three minutes, one of them
@@ -13,6 +14,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Qemu, Reference, RUN, sleep, waitFor, diff, within, sheet, OFFLINE_STEPS, RELINK_STEPS, MAX_MEAN, MAX_FAR } from './qemu.mjs';
+import * as clockface from '../../emulator/clock.mjs';
+import { draw as drawGlyphs } from '../../emulator/glyphs.mjs';
 
 const argv = process.argv.slice(2);
 const sheetAt = argv.indexOf('--sheet'), SHEET = sheetAt >= 0 ? argv[sheetAt + 1] : null;
@@ -58,6 +61,24 @@ function compare(name, pic, seqs, stepsAllowed = [-1], expect = () => true) {
 async function untilPlaying(re, ms = 15000) {
   return waitFor(String(re), async () => { const r = await q.ask('?'); return re.test(playing(r) || '') && r; }, ms, 300);
 }
+// the panel against the emulator's clock showing these four places in a look: its frame at every tick of the rain on
+// twos up to tLast, the colon on and off, until one is the same pixel for pixel (the board keeps the rain's time, which
+// the check cannot read)
+const face = clockface.newFace(), clockOut = new Uint8Array(clockface.FRAME_BYTES);
+clockface.learn(face, A.srcs[0].atlas);
+function compareClock(name, pic, look, chars, tLast) {
+  let best = null;
+  for (let t = 0; t <= tLast && !(best && !best.differ); t += 2) for (const colon of [true, false]) {
+    clockface.read(face, look, chars, colon);
+    const n = clockface.frame(face, clockOut, clockface.FULL, 1, 0.25, false, t);
+    drawGlyphs(ref.board.fb, A.srcs[0].atlas, clockOut, 0, n);
+    const d = diff(pic, ref.board.fb);
+    if (!best || d.differ < best.differ) best = { t, colon, ...d, ref: Uint16Array.from(ref.board.fb) };
+    if (!d.differ) break;
+  }
+  rows.push({ qemu: pic, ref: best.ref });
+  record(name, best.differ === 0, { matched: `the rain's tick ${best.t}, colon ${best.colon ? 'on' : 'off'}`, mean: best.mean, far: best.far, pixels_differing: best.differ, most_levels: best.most });
+}
 async function expectReply(name, cmd, re) {
   const reply = await q.ask(cmd).catch((e) => String(e.message));
   record(name, re.test(reply), { sent: cmd, reply });
@@ -74,6 +95,8 @@ try {
   const imu = (await q.waitLine(/^imu /)).line, wifi = (await q.waitLine(/^wifi /)).line;
   record('no motion sensor, and it carries on', imu === 'imu not found', { line: imu });
   record('no Wi-Fi set up, and it carries on', wifi === 'wifi not set up', { line: wifi });
+  const clockLine = (await q.waitLine(/^clock: /)).line;
+  record('the clock finds the rain\'s glyphs in the art', clockLine === `clock: ${face.found} of the rain's ${clockface.RAIN} glyphs in the art`, { line: clockLine });
   const bootAt = q.lines.find((l) => l.line.startsWith('sage ready')).t;
 
   // out of the rain after a boot (nothing sent yet: no bridge)
@@ -94,7 +117,7 @@ try {
     record('the bridge speaks: resync', true);
     compare('the bridge back: the relink ring', pic, 'idle', [-1, ...RELINK_STEPS], (b) => b.step <= -2);
   }
-  await expectReply('state report', '?', /^ok mode=direct target=idle playing=idle\(loop\) fps=[\d.]+ frames=\d+ seqs=\d+ draw_ms=\d+$/);
+  await expectReply('state report', '?', /^ok mode=direct target=idle playing=idle\(loop\) fps=[\d.]+ frames=\d+ seqs=\d+ draw_ms=\d+ band=\d+ cores=[12] split=\d+ kept=\d+ heap_kb=\d+ block_kb=\d+ psram_kb=\d+$/);
   await expectReply('colour, as the bridge sends it', 'c FF7A45', /^ok colour FF7A45$/);
   await expectReply('corner extras off', 'o 0 0 0', /^ok overlay working=0 waiting=0 unseen=0$/);
 
@@ -152,9 +175,9 @@ try {
   await expectReply('unknown act', 'e nope', /^err unknown event$/);
   await expectReply('unknown mood', 's nope', /^err unknown mood$/);
   await expectReply('unknown command', 'Z', /^err unknown command$/);
-  await expectReply('motion sensor report', 'i', /^ok imu=missing peak=0\.00g taps=0 threshold=0\.35g$/);
+  await expectReply('motion sensor report', 'i', /^ok imu=missing peak=0\.00g taps=0 threshold=0\.15g$/);
   await expectReply('tap sensitivity', 'T 0.5', /^ok threshold=0\.50g$/);
-  await expectReply('tap sensitivity back', 'T 0.35', /^ok threshold=0\.35g$/);
+  await expectReply('tap sensitivity back', 'T 0.15', /^ok threshold=0\.15g$/);
   await expectReply('Wi-Fi report', 'W', /^ok wifi=off$/);
   await expectReply('bad colour', 'c 12', /^err bad colour$/);
   {
@@ -167,6 +190,25 @@ try {
     rows.push({ qemu: c.pic, ref: m.ref });
     record('corner extras drawn over the frame', corners.every((n) => n >= 10) && within(middle), { corners_pixels_differing: corners, middle });
     await expectReply('corner extras off again', 'o 0 0 0', /^ok overlay working=0 waiting=0 unseen=0$/);
+  }
+
+  // the clock: on, in its look C and then A, an act refused while it shows, and Sage back
+  {
+    await untilPlaying(/^idle\(loop\)$/);
+    await expectReply('the clock\'s look', 'C c', /^ok clock=off look=c time=12:0\d$/);
+    await expectReply('the clock on', 'C', /^ok clock=on look=c time=12:0\d$/);
+    await expectReply('no act while the clock shows', 'e hello', /^err the clock is showing$/);
+    await sleep(9000);                                    // the dissolve (4 s), and the time forming (2.7 s)
+    const at = (await q.ask('C c')).match(/time=12:0(\d)/), time = [1, 2, 0, at ? +at[1] : 0];
+    compareClock('the clock, look C, as the emulator builds it', await panel(), 2, time, 96 + 24 * 60);
+    await q.ask('C a');
+    await sleep(1500);
+    compareClock('the clock, look A, as the emulator builds it', await panel(), 0, time, 96 + 24 * 60);
+    await expectReply('the clock off', 'C off', /^ok clock=off look=a time=12:0\d$/);
+    await sleep(9000);                                    // the time falling apart (2.7 s), and Sage forming (4 s)
+    const c = await capture();
+    compare('Sage back after the clock', c.pic, 'idle');
+    await q.ask('C c');
   }
 
   // silence: the board goes its own way after a minute, into the rain and out of it, its antenna dark

@@ -1,5 +1,6 @@
 // The board, as firmware/src/main.cpp runs it: the .bin parser, the player and its state graph, the
-// things it does on its own, its antenna and the corner marks, the backlight, taps, the serial commands and clips.
+// things it does on its own, its antenna and the corner marks, the backlight, taps, the clock, the serial commands and
+// clips.
 // Each method names the function it mirrors in main.cpp; keep them in step. What the hardware does
 // (the clock, the display, the backlight pin, the accelerometer, the serial line) comes in through
 // the hooks the constructor takes, so a page and a test drive the same code. Inflating a compressed frame is one of
@@ -12,6 +13,7 @@ import * as packed from './packed.mjs';
 import * as antenna from './antenna.mjs';
 import { Sprite, color565 } from './lgfx.mjs';
 import { Motion, REST_Y, REST_Z } from './motion.mjs';
+import * as clockface from './clock.mjs';
 
 export const LOOP = 0, TRANS = 1, EVENT = 2;
 export const MAX_MOODS = 12, MAX_SRC = 33, MAX_SEQ = 750 + MAX_SRC - 1;     // source 0 is the flash art, the rest are clips
@@ -25,6 +27,10 @@ export const CLIP_MAX_BYTES = 2 * 1024 * 1024;
 // The balance poses (sheets 20, 21 and 23): 3 * BALANCE_STEPS frames a side to side lean of (k - 6) * BALANCE_DEG, then as
 // many forward and back, then as many turned by (k - 6) * TURN_DEG, if the art has them
 export const BALANCE_STEPS = 13, BALANCE_DEG = 5, TURN_DEG = 10;
+// the clock (sheet 25): its states, from the turn that starts it until Sage has formed again
+export const CLOCK_OFF = 0, CLOCK_LEAVING = 1, CLOCK_FORMING = 2, CLOCK_SHOWING = 3, CLOCK_UNFORMING = 4, CLOCK_RETURNING = 5;
+export const CLOCK_STATES = ['off', 'leaving', 'forming', 'showing', 'unforming', 'returning'];
+export const CLOCK_FORM_TICKS = 64, CLOCK_UNFORM_TICKS = 64, CLOCK_RAIN = 0.25;
 // at rest on the desk, as the sensor reads it (int16 steps of 1/8192 g): up only
 export const AT_REST = [0, Math.round(REST_Y * 8192) / 8192, Math.round(REST_Z * 8192) / 8192, 0, 0, 0];
 
@@ -80,6 +86,11 @@ export class Board {
     // imuTask's motion (motion.h), fed a sample every millisecond from `feel` (the page's hand; at rest without it)
     this.mo = new Motion(); this.imuAt = -1; this.feel = null;
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
+    this.quarterPending = false; this.quarterDeg = 0;
+    // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
+    this.clockState = CLOCK_OFF; this.clockWant = false; this.clockLook = 2; this.clockSeq = -1;
+    this.clockRainAt = 0; this.clockRain0 = 0; this.clockPhase = 0;
+    this.face = clockface.newFace(); this.clockOut = new Uint8Array(clockface.FRAME_BYTES); this.clockShown = null;
     this.balanceSeq = -1; this.balanceBoth = false; this.balanceTurn = false; this.balancing = false; this.settledAt = 0; this.drawnShift = 0;
     // the bridge
     this.lastHost = 0; this.clockAt = 0; this.clockBase = -1; this.hostSeen = false; this.offline = true;
@@ -104,6 +115,8 @@ export class Board {
       return false;
     }
     this.say(`sage ready: ${this.A.nMoods} moods, ${this.A.nSeqs} sequences, ${this.A.nFrames} frames`);
+    clockface.learn(this.face, this.A.srcs[0].atlas);
+    this.say(`clock: ${this.face.found} of the rain's ${clockface.RAIN} glyphs in the art`);
     this.say('imu ready');
     this.curMood = this.target = 0; this.startSeq(this.A.loopOf[0]); this.loopSince = this.millis();
     this.playEvent('glyph_form');
@@ -299,6 +312,7 @@ export class Board {
   }
   playEvent(n, then = -1) {                                    // false if there's no such act; then: one to go on to at once
     const A = this.A;
+    if (this.clockOn()) return false;                          // the clock queues its own two acts (clockStep)
     if (n === 'tap') n = this.pickAct('tap_', 'tap_dizzy', 'lastTapAct');     // dizzy is its patience run out, not an answer to a tap
     else if (n === 'fidget') n = this.pickAct('fidget_', '', 'lastFidgetAct');
     if (!n.length) return false;
@@ -364,6 +378,7 @@ export class Board {
       if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
       if (this.mo.movedPending) { this.movedPeak = this.mo.movedPeak; this.movedPending = true; this.mo.movedPending = false; }
       if (this.mo.spunPending) { this.spunTurns = this.mo.spunTurns; this.spunPending = true; this.mo.spunPending = false; }
+      if (this.mo.quarterPending) { this.quarterDeg = this.mo.quarterDeg; this.quarterPending = true; this.mo.quarterPending = false; }
     }
     this.imuAt = now;
   }
@@ -442,18 +457,103 @@ export class Board {
     g.fillRoundRect(220, 219, 4, 16, 1, c);
   }
 
+  // ---------- the clock (sheet 25): clockStep(), clockLeft(), clockNow(), drawClock() and what they use ----------
+  clockOn() { return this.clockState !== CLOCK_OFF; }
+  clockCovers() { return this.clockState >= CLOCK_FORMING; }  // the clock, not the player, is on the screen
+  clockReady() { return this.face.found > 0; }
+  clockTick(now) { const t = this.clockRain0 + Math.floor((now - this.clockRainAt) * this.A.fps / 1000); return t - (t % 2); }   // the rain's own time, on twos
+  // timeNow(): the bridge's heartbeat (the emulator has no internet clock); null with none
+  timeNow(now) {
+    if (this.clockBase < 0) return null;
+    const el = now - this.clockAt, sec = (this.clockBase + Math.floor(el / 1000)) % 86400;
+    return { hh: Math.floor(sec / 3600), mm: Math.floor(sec / 60) % 60, ms: el % 1000 };
+  }
+  clockForm(now, fresh, rain0) {
+    if (fresh) { this.clockRainAt = now; this.clockRain0 = rain0; }
+    this.clockState = CLOCK_FORMING; this.clockPhase = this.clockTick(now);
+  }
+  clockQueue(e) {                                              // an act of the art queued for the clock, nothing chained after it
+    const A = this.A;
+    this.pendingEvent = e; this.pendingThen = -1; this.follow = -1;
+    if (this.target !== A.from[e]) this.setTarget(A.from[e]); else if (A.kind[this.curSeq] === LOOP) this.settle(this.curMood);
+  }
+  clockStep(now) {
+    const tp = this.clockState >= CLOCK_FORMING ? this.clockTick(now) - this.clockPhase : 0;
+    switch (this.clockState) {
+      case CLOCK_OFF: {
+        if (!this.clockWant) break;
+        const e = this.eventIndex('glyph_dissolve');
+        if (e < 0) { this.clockForm(now, true, 0); break; }     // none drawn: the rain forms the time at once
+        this.clockSeq = e; this.clockState = CLOCK_LEAVING;
+        if (this.curSeq === e) { this.pendingEvent = -1; this.pendingThen = -1; this.follow = -1; break; }   // already going: the time after it
+        this.clockQueue(e);
+        break;
+      }
+      case CLOCK_LEAVING:
+        if (this.curSeq !== this.clockSeq && this.pendingEvent !== this.clockSeq) this.clockForm(now, true, 0);   // the dissolve was lost
+        break;
+      case CLOCK_FORMING:
+        if (tp >= CLOCK_FORM_TICKS) { this.clockState = this.clockWant ? CLOCK_SHOWING : CLOCK_UNFORMING; this.clockPhase = this.clockTick(now); }
+        break;
+      case CLOCK_SHOWING:
+        if (!this.clockWant) { this.clockState = CLOCK_UNFORMING; this.clockPhase = this.clockTick(now); }
+        break;
+      case CLOCK_UNFORMING: {
+        if (tp < CLOCK_UNFORM_TICKS) break;
+        if (this.clockWant) { this.clockForm(now, false, 0); break; }
+        const e = this.eventIndex('glyph_form'), back = this.target;
+        if (e < 0) { this.clockState = CLOCK_OFF; break; }       // none drawn: Sage is back at once
+        this.clockSeq = e; this.clockState = CLOCK_RETURNING;
+        this.clockQueue(e);
+        if (back !== this.A.from[e]) this.moodAfter = back;      // then on to the mood it is in
+        break;
+      }
+      case CLOCK_RETURNING:                                    // the rain holds until Sage's form starts
+        if (this.curSeq === this.clockSeq || this.pendingEvent !== this.clockSeq) this.clockState = CLOCK_OFF;
+        break;
+    }
+  }
+  clockLeft(s, now) {                                          // sequence s played to its end: after the dissolve, the time forms
+    if (this.clockState === CLOCK_LEAVING && s === this.clockSeq) { const n = this.A.len[s]; this.clockForm(now, true, n - (n % 2)); }
+  }
+  // clockNow(): the four places, the colon, and the frame's key (the rain's tick and the colon), never a frame of the art's
+  clockNow(now) {
+    const t = this.timeNow(now), D = clockface.DASH;
+    const chars = t ? [Math.floor(t.hh / 10), t.hh % 10, Math.floor(t.mm / 10), t.mm % 10] : [D, D, D, D];
+    const colon = !t || t.ms < 500;                            // it blinks with the seconds; with no time, it stays
+    return { chars, colon, key: 0x40000000 + (this.clockTick(now) * 2 + (colon ? 1 : 0)) % 0x40000000 };
+  }
+  drawClock(now) {
+    const { chars, colon } = this.clockNow(now), cf = clockface;
+    const tp = this.clockTick(now) - this.clockPhase;
+    let mode = cf.FULL, reveal = 1, rain = CLOCK_RAIN;
+    if (this.clockState === CLOCK_FORMING) { mode = cf.FORM; reveal = cf.q(cf.ease(cf.seg(tp, 0, CLOCK_FORM_TICKS)), 0.02); rain = cf.q(0.9 - 0.65 * cf.seg(tp, 0, CLOCK_FORM_TICKS), 0.05); }
+    else if (this.clockState === CLOCK_UNFORMING) { mode = cf.DISSOLVE; reveal = cf.q(1 - cf.ease(cf.seg(tp, 0, CLOCK_UNFORM_TICKS)), 0.02); rain = cf.q(0.25 + 0.65 * cf.seg(tp, 0, CLOCK_UNFORM_TICKS), 0.05); }
+    else if (this.clockState === CLOCK_RETURNING) { mode = cf.DISSOLVE; reveal = 0; rain = 0.9; }
+    cf.read(this.face, this.clockLook, chars, colon);
+    const night = this.A.moodName[this.target] === 'night';
+    const n = cf.frame(this.face, this.clockOut, mode, reveal, rain, night, this.clockTick(now));
+    glyphs.draw(this.fb, this.A.srcs[0].atlas, this.clockOut, 0, n);
+    this.cv.anchored = false;
+    this.clockShown = { state: CLOCK_STATES[this.clockState], mode, reveal, rain, chars, colon, ink: night ? 'green' : 'cream', glyphs: (n - 2) / 7 };   // for the tests
+  }
+  clockReply() {
+    const { chars } = this.clockNow(this.millis()), c = p => chars[p] === clockface.DASH ? '-' : String(chars[p]);
+    this.say(`ok clock=${this.clockWant ? 'on' : 'off'} look=${'abc'[this.clockLook]} time=${c(0)}${c(1)}:${c(2)}${c(3)}`);
+  }
+
   // ---------- corner extras: overlayVisible() and drawOverlay() ----------
-  overlayVisible(now = this.millis()) {
+  overlayVisible(now = this.millis()) {                        // over the clock no mood shows, so every mark does
     if (this.cornerMark(now)) return true;
-    const m = this.A.moodName[this.target];
-    const workingMood = m === 'working' || m === 'longhaul', alertMood = m === 'alert' || m === 'waiting';
-    return (this.ovWorking > 0 && !workingMood) || this.ovWaiting >= 2 || (this.ovWaiting >= 1 && !alertMood) || (this.ovUnseen > 0 && m !== 'done');
+    const m = this.A.moodName[this.target], shown = !this.clockCovers();
+    const workingMood = shown && (m === 'working' || m === 'longhaul'), alertMood = shown && (m === 'alert' || m === 'waiting');
+    return (this.ovWorking > 0 && !workingMood) || this.ovWaiting >= 2 || (this.ovWaiting >= 1 && !alertMood) || (this.ovUnseen > 0 && !(shown && m === 'done'));
   }
   drawOverlay(now) {
     const g = this.gfx, m = this.A.moodName[this.target], t = now / 1000;
     const rgb = (r, gg, b) => color565(Math.trunc(r), Math.trunc(gg), Math.trunc(b));
     if (this.cornerMark(now)) this.drawOfflineMark(now);
-    const workingMood = m === 'working' || m === 'longhaul', alertMood = m === 'alert' || m === 'waiting';
+    const shown = !this.clockCovers(), workingMood = shown && (m === 'working' || m === 'longhaul'), alertMood = shown && (m === 'alert' || m === 'waiting');
     if (this.ovWorking > 0 && !workingMood) {                  // bottom-left: three bouncing dots
       for (let i = 0; i < 3; i++) {
         const b = Math.max(0, Math.sin(t * 6 - i * 0.9));
@@ -464,7 +564,7 @@ export class Board {
       const pulse = 0.6 + 0.4 * Math.sin(t * 5);
       for (let i = 0; i < Math.min(this.ovWaiting, 5); i++) g.fillCircle(14 + i * 11, 14, 3.5, rgb(255 * pulse, 181 * pulse, 71 * pulse));
     }
-    if (this.ovUnseen > 0 && m !== 'done') {                   // top-right: a sparkle for something finished, unseen
+    if (this.ovUnseen > 0 && !(shown && m === 'done')) {       // top-right: a sparkle for something finished, unseen
       for (let k = 0; k < Math.min(this.ovUnseen, 2); k++) {
         const s = (k ? 4 : 6) * (0.75 + 0.25 * Math.sin(t * 4 + k * 2)), x = 224 - k * 13, y = 16 + k * 6, c = rgb(200, 255, 210);
         g.fillTriangle(x, y - s, x + s * 0.3, y, x - s * 0.3, y, c); g.fillTriangle(x, y + s, x + s * 0.3, y, x - s * 0.3, y, c);
@@ -504,8 +604,16 @@ export class Board {
     }
     if (cmd === 'e') {
       this.demo = false;
+      if (this.clockOn()) { this.say('err the clock is showing'); return; }
       if (!this.playEvent(arg)) { this.say('err unknown event'); return; }
       return this.reply();
+    }
+    if (cmd === 'C') {
+      if (arg === 'a' || arg === 'b' || arg === 'c') this.clockLook = 'abc'.indexOf(arg);
+      else if (arg.length && !['on', 'off', '1', '0'].includes(arg)) { this.say('err use: C [on|off|a|b|c]'); return; }
+      else if (!this.clockReady()) { this.say("err the art has none of the rain's glyphs: no clock"); return; }
+      else this.clockWant = arg.length ? arg === 'on' || arg === '1' : !this.clockWant;
+      return this.clockReply();
     }
     if (cmd === 'o') {
       const v = [0, 0, 0], parts = arg.split(/\s+/).filter(Boolean);
@@ -618,8 +726,15 @@ export class Board {
     const A = this.A;
     if (this.tapPending) {
       this.tapPending = false;
-      this.say('tap');                                         // the bridge decides what a tap means, and its mind what plays
-      if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }    // on its own, it answers itself, and is awake a while
+      if (!this.clockOn()) {                                   // the clock takes no taps: none is answered, none told
+        this.say('tap');                                       // the bridge decides what a tap means, and its mind what plays
+        if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }  // on its own, it answers itself, and is awake a while
+      }
+    }
+    if (this.quarterPending) {
+      this.quarterPending = false;
+      this.say(`quarter ${this.quarterDeg.toFixed(0)}`);       // turned a quarter on the desk and let go: the clock's dial
+      if (this.clockReady()) { this.clockWant = !this.clockWant; this.say(this.clockWant ? 'clock on' : 'clock off'); }
     }
     if (this.shakePending) {
       this.shakePending = false;
@@ -643,10 +758,10 @@ export class Board {
       }
     }
     const now = this.millis();                                 // read after the tap: an act started this pass must not look old
-    this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.backlight(now);
+    this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.clockStep(now); this.backlight(now);
     const age = (now - this.seqStart) | 0;                     // signed: something started after 'now' is age 0
     let tick = age > 0 ? Math.floor((Math.imul(age, A.fps) >>> 0) / 1000) : 0;   // uint32 arithmetic, as on the board
-    if (A.kind[this.curSeq] !== LOOP && tick >= A.len[this.curSeq]) { this.settle(A.to[this.curSeq]); tick = 0; }
+    if (A.kind[this.curSeq] !== LOOP && tick >= A.len[this.curSeq]) { this.clockLeft(this.curSeq, now); this.settle(A.to[this.curSeq]); tick = 0; }
     const cur = this.curSeq;
     const pos = A.kind[cur] === LOOP ? tick % A.len[cur] : Math.min(tick, A.len[cur] - 1);
     const idx = rd16(A.seqBuf[cur], A.seq[cur] + 2 * pos);
@@ -661,9 +776,9 @@ export class Board {
     // underneath; it rolls by the whole picture moving sideways.
     const m = this.mo, l = m.lean, lv = m.leanRate, sl = m.slide;
     const pl = this.balanceBoth ? m.pitch : 0, pv = this.balanceBoth ? m.pitchRate : 0, tl = this.balanceTurn ? m.turn : 0, tv = this.balanceTurn ? m.turnRate : 0;
-    if (this.balanceSeq >= 0 && (Math.abs(l) >= 2 || Math.abs(lv) >= 40 || Math.abs(sl) >= 3 || Math.abs(pl) >= 2 || Math.abs(pv) >= 40 || Math.abs(tl) >= 4 || Math.abs(tv) >= 60)) {
+    if (!this.clockOn() && this.balanceSeq >= 0 && (Math.abs(l) >= 2 || Math.abs(lv) >= 40 || Math.abs(sl) >= 3 || Math.abs(pl) >= 2 || Math.abs(pv) >= 40 || Math.abs(tl) >= 4 || Math.abs(tv) >= 60)) {
       this.balancing = true; this.settledAt = now;
-    } else if (this.balancing && now - this.settledAt > 300) this.balancing = false;
+    } else if (this.balancing && (this.clockOn() || now - this.settledAt > 300)) this.balancing = false;    // with the clock on, its body does not answer
     let src = A.src[cur], shown = idx;
     if (this.balancing) {                                      // the axis that moves it most (a turn counts half: its range is wider)
       let axis = Math.abs(pl) > Math.abs(l) ? 1 : 0;
@@ -672,13 +787,14 @@ export class Board {
       const k = Math.max(-6, Math.min(6, lround(a / (axis === 2 ? TURN_DEG : BALANCE_DEG)))) + 6, mm = v < -40 ? 0 : v > 40 ? 2 : 1;
       src = A.src[this.balanceSeq]; shown = rd16(A.seqBuf[this.balanceSeq], A.seq[this.balanceSeq] + 2 * (axis * 3 * BALANCE_STEPS + 3 * k + mm));
     }
-    const frame = (src << 16) | shown;
-    const shift = Math.abs(sl) < 2 ? 0 : lround(sl);
+    const clockShown = this.clockCovers();
+    const frame = clockShown ? this.clockNow(now).key : (src << 16) | shown;
+    const shift = this.clockOn() || Math.abs(sl) < 2 ? 0 : lround(sl);
     if (frame !== this.lastFrame || ant !== this.lastAntenna || (ov && overlayTick !== this.lastOverlayTick) || shift !== this.drawnShift) {
       this.drawnShift = shift;
       this.lastOverlayTick = overlayTick;
       const began = this.micros();
-      this.drawFrame(src, shown);
+      if (clockShown) this.drawClock(now); else { this.drawFrame(src, shown); this.clockShown = null; }
       if (shift) { this.rollPicture(shift); this.cv.anchorX += shift * 16; }
       this.drawAntenna(ant);
       this.drawMs = (this.micros() - began) / 1000;            // this machine's time, not the board's
@@ -704,6 +820,7 @@ export class Board {
       colour: [this.tintR, this.tintG, this.tintB].map(v => Math.round(v)), overlay: [this.ovWorking, this.ovWaiting, this.ovUnseen],
       offline: this.offline, heard: this.hostSeen ? now - this.lastHost : null, offlineMark: this.offlineMark(now), anchors: this.A.anchors, antenna: this.drawnOnAntenna, taps: this.tapCount,
       clock: this.clockBase < 0 ? null : (this.clockBase + Math.floor((now - this.clockAt) / 1000)) % 86400,
+      clockFace: { state: CLOCK_STATES[this.clockState], on: this.clockWant, look: 'abc'[this.clockLook], glyphs: this.face.found },
       frames: A.nFrames, seqs: A.nSeqs, clips: this.clips(), problems: this.problems.slice(),
     };
   }

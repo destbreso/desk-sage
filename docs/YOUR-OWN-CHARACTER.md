@@ -82,13 +82,15 @@ The firmware and the bridge use these names. All of them are optional.
 | `fidget_*` | Every 40 to 90 seconds while idle and offline. Also when the bridge, without the mind, wants something to happen: about once a minute while idle, every minute or two while working. Picked the same way. | Nothing happens |
 | `hello` | The bridge comes back after being lost (unless it's asleep), or a session starts after two quiet hours | Nothing happens |
 | `oops` | A tool call fails while a session works (sent by the bridge, without the mind) | Nothing happens |
-| `glyph_form` | Right after boot, and straight after `glyph_dissolve` | It starts in its first mood's loop |
-| `glyph_dissolve` | The board decides it's lost the bridge (a minute without a word), or it's shaken for 3 seconds or more while offline. The board follows it with `glyph_form`. | It goes straight to `idle` |
+| `glyph_form` | Right after boot, straight after `glyph_dissolve`, and when the clock gives way to your character again | It starts in its first mood's loop, and after the clock it's back at once |
+| `glyph_dissolve` | The board decides it's lost the bridge (a minute without a word), or it's shaken for 3 seconds or more while offline. The board follows it with `glyph_form`. On the way to the clock it's followed by the clock instead. | It goes straight to `idle`, and the clock forms at once |
 | `tap_dizzy` | A shake under 3 seconds or a spin. Offline the board plays it itself; with the bridge and no mind, the bridge sends it. Also when it's moved between 0.3 and 0.7 g in its sleep, offline. | Nothing happens |
 | `cam_wake` | It's moved gently (under 0.3 g) in its sleep, offline | Nothing happens |
 | `sulk` | It's moved hard (0.7 g or more) in its sleep, offline | Nothing happens |
 
 The `glyph_` names come from Sage, who forms out of a rain of glyphs. To the board they only mean "appear" and "go". Yours can appear and go any way you like.
+
+The clock is made of Sage's rain. A quarter turn on the desk, or `C`, swaps your character for the time, and the board draws it from the glyphs in your art's atlas that are the rain's 78 characters. It knows them by a print of each one's bitmap (`firmware/src/clock_cells.h`, written by `tools/clock_cells.mjs`). If your art holds none of them, there's no clock: a quarter turn is only told to the bridge, and `C` answers an error.
 
 `balance` isn't an act. It's a set of single frames the board shows instead of what's playing while the cube is tilted, pushed or spun (`parseArt` and `loop` in `main.cpp`). It holds 39, 78 or 117 frames. Frame `3 * k + m` leans `(k - 6) * 5` degrees, with `k` from 0 to 12, positive when the top leans to the right of the picture as drawn (`motion.h`). `m` is 0 while it swings left faster than 40 degrees a second, 1 while it's nearly still, and 2 while it swings right. The next 39 frames do the same forward and back, positive toward you. The last 39 turn it on the desk, `(k - 6) * 10` degrees. With 39 frames only the lean answers, with 78 the lean and forward and back, and with 117 all three. Without `balance` the body doesn't answer, but the board still slides the whole picture sideways when the cube is slid (`rollPicture`).
 
