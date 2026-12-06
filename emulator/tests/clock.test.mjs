@@ -350,6 +350,69 @@ describe('the clock as a screen saver', () => {
   });
 });
 
+describe('reading a hand (M) and the double tap', () => {
+  const turns = m => m.said.filter(l => l.startsWith('turn '));
+
+  test('M 1: every turn it followed is said as it closes, with why it was or was not a twist; M 0 or nothing, never', () => {
+    let m = make(SAGE, { draw: false });
+    m.hand.start('twist', m.clock.t); m.run(4000, 4);
+    assert.deepEqual(turns(m), [], 'said only under M 1');
+    m.cmd('M 1');
+    assert.equal(m.said.at(-1), 'ok turnlog=1');
+    m.hand.start('twist', m.clock.t); m.run(4000, 4);
+    assert.equal(turns(m).length, 1, m.said.join(', '));
+    assert.match(turns(m)[0], /^turn out=8\d net=-?\d all=1[78]\d ms=1\d\d\d peak=1[89]\d moved=0\.\d\d shook=0 spun=0 twist=1$/);
+    m.said.length = 0;
+    m.hand.start('spin', m.clock.t); m.run(5000, 4);
+    assert.match(turns(m)[0] || '', /^turn out=3\d\d .* shook=0 spun=1 twist=0$/, m.said.join(', '));
+    m.said.length = 0;
+    m.hand.grab('turn', m.clock.t);
+    for (let k = 1; k <= 8; k++) { m.hand.drag(20 * k / 8, 0, m.clock.t); m.run(16, 4); }      // 10 degrees, and left there
+    m.hand.release(m.clock.t); m.run(2500, 4);
+    assert.deepEqual(turns(m), [], 'under 15 degrees out: not said');
+    m.cmd('M 0');
+    m.hand.start('twist', m.clock.t); m.run(4000, 4);
+    assert.deepEqual(turns(m), []);
+  });
+
+  test('a double tap takes a clock put on by hand away, through the rain: unforming, returning, and Sage forming', () => {
+    const m = make();
+    m.cmd('h 52020'); m.cmd('C'); m.run(9000);
+    assert.equal(m.state(), 'showing');
+    m.said.length = 0;
+    m.b.sample(1.0); m.run(250); m.b.sample(1.0);
+    const back = trace(m, 9000);
+    assert.deepEqual(m.said, ['clock off'], 'the taps not told, the clock said off once');
+    assert.deepEqual(states(back), ['unforming', 'returning', 'off'], 'never a cut');
+    assert.ok(back.includes('off glyph_form'), back.join(' > '));
+    assert.equal(m.b.state().playing, 'idle');
+  });
+
+  test('one tap leaves a clock put on by hand, and so do two taps too far apart; a double tap ends one that came on by itself', () => {
+    let m = make();
+    m.cmd('h 52020'); m.cmd('C'); m.run(9000);
+    m.b.sample(1.0); m.run(900); m.b.sample(1.0); m.run(3000);
+    assert.equal(m.state(), 'showing', 'two taps 0.9 s apart are two taps');
+    m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    for (let t = 0; t < 80; t++) { if (t % 15 === 0) m.cmd('h 43200'); if (t === 1 || t === 5) m.cmd('e fidget'); m.run(1000, 20); }
+    assert.equal(m.state(), 'showing');
+    m.said.length = 0;
+    m.b.sample(1.0); m.run(250, 4); m.b.sample(1.0); m.run(9000, 20);
+    assert.deepEqual(m.said.filter(l => /^(clock|tap)/.test(l)), ['clock off']);
+    assert.equal(m.state(), 'off');
+  });
+
+  test('a double tap while Sage shows is what two taps were before: one tap told, nothing more', () => {
+    const m = make();
+    m.cmd('h 52020');
+    m.said.length = 0;
+    m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(2000);
+    assert.deepEqual(m.said, ['tap']);
+    assert.equal(m.state(), 'off');
+  });
+});
+
 const clang = spawnSync('clang++', ['--version']).status === 0;
 test('its frames are clock.h\'s: the same bytes, the same pixels', { skip: !clang && 'clang++ is not installed' }, () => {
   const r = compare();

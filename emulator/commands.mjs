@@ -16,6 +16,7 @@ export const COMMANDS = [
   { key: 'X', syntax: 'X', what: 'As if the glass were tapped.', example: 'X' },
   { key: 'T', syntax: 'T <g>', hint: true, what: 'The tap threshold in g, from 0.05 to 4 (0.35 at boot).', example: 'T 0.5' },
   { key: 'i', syntax: 'i', what: 'The motion sensor: its peak jolt in the last 4 s, the taps, the threshold.', example: 'i' },
+  { key: 'M', syntax: 'M <0|1>', hint: true, what: 'With 1, every turn on the desk it followed (out 15 degrees or more) is reported as it closes: how far out, where it ended, in all, how long, its fastest, its strongest move, and whether it was a shake, a spin or a twist.', example: 'M 1' },
   { key: '?', syntax: '?', what: "The board's state: mode, target, what is playing, fps, frames.", example: '?' },
   { key: 'W', syntax: 'W', what: 'Its Wi-Fi. The emulator has none, so wifi=off.', example: 'W' },
   { key: 'w', syntax: 'w <ssid> TAB <password> TAB <token> [TAB <tz>]', hint: true, what: 'Saves Wi-Fi and restarts, over USB only. The emulator has no Wi-Fi and answers an error.', example: null },

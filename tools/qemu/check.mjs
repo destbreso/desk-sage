@@ -179,6 +179,8 @@ try {
   await expectReply('tap sensitivity', 'T 0.5', /^ok threshold=0\.50g$/);
   await expectReply('tap sensitivity back', 'T 0.15', /^ok threshold=0\.15g$/);
   await expectReply('Wi-Fi report', 'W', /^ok wifi=off$/);
+  await expectReply('turn reports on', 'M 1', /^ok turnlog=1$/);
+  await expectReply('turn reports off', 'M 0', /^ok turnlog=0$/);
   await expectReply('bad colour', 'c 12', /^err bad colour$/);
   {
     await expectReply('corner extras', 'o 1 2 1', /^ok overlay working=1 waiting=2 unseen=1$/);

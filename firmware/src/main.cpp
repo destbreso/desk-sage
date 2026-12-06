@@ -24,6 +24,7 @@
 // first, "C idle"), once at least two of its fidgets have played. Then anything happening brings Sage back: a mood
 // other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
+// A double tap on the glass (two taps within 700 ms, each by the tap rule) takes either clock away, the same way.
 //
 // Serial protocol (115200, newline-terminated), answered with "ok ..." or "err ...":
 //   s <mood>          head to a mood: idle working alert done waiting longhaul night ...
@@ -40,6 +41,10 @@
 //   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
+//   M <0|1>           turns, to read a hand by: with 1, every turn on the desk it followed that went out 15 degrees or
+//                     more is reported as it closes, "turn out=<farthest, signed> net=<where it ended> all=<turned in
+//                     all> ms=<how long> peak=<fastest, degrees a second> moved=<strongest move, g> shook=<0|1>
+//                     spun=<0|1> twist=<0|1>" (motion.h)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
 //   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
@@ -580,6 +585,7 @@ static void backlight(uint32_t now) {
 // Sampled about 1000 times a second on core 0 so short taps aren't missed while core 1 is drawing.
 // A tap is a sharp jolt: the acceleration jumps away from its slow-moving average.
 constexpr int IMU_SDA = 47, IMU_SCL = 48;
+constexpr uint32_t DOUBLE_MIN_MS = 100, DOUBLE_MAX_MS = 700;   // a double tap's second knock, after its first
 static uint8_t imuAddr = 0;
 static volatile bool tapPending = false;
 static volatile float tapThreshold = 0.15f, peakJolt = 0;   // a light tap on the glass, measured on the board
@@ -631,9 +637,13 @@ static motion::Motion mo;
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
 static volatile bool shakePending = false, movedPending = false, spunPending = false, twistPending = false;
+static volatile bool doublePending = false, turnPending = false;
+static volatile float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0;
+static volatile uint32_t turnMs = 0; static volatile uint8_t turnFlags = 0;   // shook, spun, twist: bits 2, 1, 0
 static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
+  bool doubled = false;                            // the last tap already had its second knock
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
@@ -649,10 +659,19 @@ static void imuTask(void*) {
       if (mo.movedPending) { movedPeak = mo.movedPeak; movedPending = true; mo.movedPending = false; }
       if (mo.spunPending) { spunTurns = mo.spunTurns; spunPending = true; mo.spunPending = false; }
       if (mo.twistPending) { twistDeg = mo.twistDeg; twistPending = true; mo.twistPending = false; }
+      if (mo.turnPending) {
+        turnOut = mo.turnOut; turnNet = mo.turnNet; turnAll = mo.turnAll; turnPeak = mo.turnPeak; turnMoved = mo.turnMoved; turnMs = mo.turnMs;
+        turnFlags = (mo.turnShook ? 4 : 0) | (mo.turnSpun ? 2 : 0) | (mo.turnTwist ? 1 : 0); turnPending = true; mo.turnPending = false;
+      }
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
-      if (jolt > tapThreshold && now - lastTap > 600 && !mo.shaking && mo.calm) { lastTap = now; tapCount++; tapPending = true; }
+      if (jolt > tapThreshold && !mo.shaking && mo.calm) {
+        // a double tap: a second knock by the same rule 100 to 700 ms after a tap (which, under 600 ms, is not a tap of
+        // its own: the gap keeps one tap's ringing from counting twice)
+        if (lastTap && !doubled && now - lastTap >= DOUBLE_MIN_MS && now - lastTap <= DOUBLE_MAX_MS) { doubled = true; doublePending = true; }
+        if (now - lastTap > 600) { lastTap = now; doubled = false; tapCount++; tapPending = true; }
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(1));
   }
@@ -922,6 +941,7 @@ static void drawOverlay(uint32_t now) {
 // ---------- serial ----------
 static float slowestDraw = 0;         // the longest any frame took to draw since the last report, in ms
 static bool frameLog = false;          // "D 1": report every frame's draw time
+static bool turnLog = false;           // "M 1": report every turn it followed
 // "K": every instruction frame of the art drawn without the body colour, and a checksum of each printed as
 // "k <frame> <crc32>", so a change to the renderer is checked on the board against the one before. Takes minutes.
 static void checksumFrames() {
@@ -1021,6 +1041,7 @@ static void handleLine(String ln, bool fromNet = false) {
   }
   if (cmd == 'X') { tapPending = true; return; }     // pretend the glass was tapped (for testing)
   if (cmd == 'D') { frameLog = arg.toInt() != 0; say("ok framelog=%d", frameLog ? 1 : 0); return; }
+  if (cmd == 'M') { turnLog = arg.toInt() != 0; say("ok turnlog=%d", turnLog ? 1 : 0); return; }
   if (cmd == '?') return reply();
   if (cmd == 'K') { if (A.ok) checksumFrames(); return; }
   say("err unknown command");
@@ -1316,6 +1337,18 @@ void loop() {
       if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
     }
     stirred(millis());                             // a clock that came on by itself goes, and the tap is spent on that
+  }
+  if (doublePending) {
+    doublePending = false;
+    if (clockWant) {                               // a double tap takes the clock away, however it came on
+      clockWant = false; idleSince = millis(); idleFidgets = 0; say("clock off");
+    }
+  }
+  if (turnPending) {
+    turnPending = false;
+    uint8_t fl = turnFlags;
+    if (turnLog) say("turn out=%.0f net=%.0f all=%.0f ms=%lu peak=%.0f moved=%.2f shook=%d spun=%d twist=%d", (float)turnOut, (float)turnNet, (float)turnAll,
+                     (unsigned long)turnMs, (float)turnPeak, (float)turnMoved, (fl >> 2) & 1, (fl >> 1) & 1, fl & 1);
   }
   if (twistPending) {
     twistPending = false;

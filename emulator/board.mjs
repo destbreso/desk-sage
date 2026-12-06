@@ -23,6 +23,7 @@ export const BL_DAY = 255, BL_NIGHT = 70;
 export const HOST_TIMEOUT_MS = 60000, OFFLINE_MARK_AFTER_MS = 8000;
 export const NIGHT_FROM = 0, NIGHT_UNTIL = 8;
 export const TAP_GAP_MS = 600;                                  // imuTask: a jolt this soon after a tap is the same tap
+export const DOUBLE_MIN_MS = 100, DOUBLE_MAX_MS = 700;          // a double tap's second knock, after its first
 export const CLIP_MAX_BYTES = 2 * 1024 * 1024;
 // The balance poses (sheets 20, 21 and 23): 3 * BALANCE_STEPS frames a side to side lean of (k - 6) * BALANCE_DEG, then as
 // many forward and back, then as many turned by (k - 6) * TURN_DEG, if the art has them
@@ -88,6 +89,8 @@ export class Board {
     this.mo = new Motion(); this.imuAt = -1; this.feel = null;
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
     this.twistPending = false; this.twistDeg = 0;
+    this.doublePending = false; this.doubled = false;           // a double tap, and whether the last tap had its second knock
+    this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
     this.clockIdleMin = 3; this.idleSince = 0; this.idleFidgets = 0;     // the idle clock: its wait, since when, the fidgets in it
@@ -374,7 +377,11 @@ export class Board {
   sample(jolt) {
     const now = this.millis();
     if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
-    if (jolt > this.tapThreshold && now - this.lastTap > TAP_GAP_MS && !this.mo.shaking && this.mo.calm) { this.lastTap = now; this.tapCount++; this.tapPending = true; }
+    if (jolt > this.tapThreshold && !this.mo.shaking && this.mo.calm) {
+      // a double tap: a second knock by the same rule 100 to 700 ms after a tap (under 600 ms, not a tap of its own)
+      if (this.lastTap && !this.doubled && now - this.lastTap >= DOUBLE_MIN_MS && now - this.lastTap <= DOUBLE_MAX_MS) { this.doubled = true; this.doublePending = true; }
+      if (now - this.lastTap > TAP_GAP_MS) { this.lastTap = now; this.doubled = false; this.tapCount++; this.tapPending = true; }
+    }
   }
   // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
   feelTo(now) {
@@ -386,6 +393,11 @@ export class Board {
       if (this.mo.movedPending) { this.movedPeak = this.mo.movedPeak; this.movedPending = true; this.mo.movedPending = false; }
       if (this.mo.spunPending) { this.spunTurns = this.mo.spunTurns; this.spunPending = true; this.mo.spunPending = false; }
       if (this.mo.twistPending) { this.twistDeg = this.mo.twistDeg; this.twistPending = true; this.mo.twistPending = false; }
+      if (this.mo.turnPending) {
+        const m = this.mo;
+        this.turnReport = { out: m.turnOut, net: m.turnNet, all: m.turnAll, ms: m.turnMs, peak: m.turnPeak, moved: m.turnMoved, shook: m.turnShook, spun: m.turnSpun, twist: m.turnTwist };
+        this.turnPending = true; m.turnPending = false;
+      }
     }
     this.imuAt = now;
   }
@@ -670,6 +682,7 @@ export class Board {
       return;
     }
     if (cmd === 'X') { this.tapPending = true; return; }       // pretend the glass was tapped
+    if (cmd === 'M') { this.turnLog = toInt(arg) !== 0; this.say(`ok turnlog=${this.turnLog ? 1 : 0}`); return; }
     if (cmd === '?') return this.reply();
     this.say('err unknown command');
   }
@@ -758,6 +771,17 @@ export class Board {
         if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }  // on its own, it answers itself, and is awake a while
       }
       this.stirred(this.millis());                             // a clock that came on by itself goes, and the tap is spent on that
+    }
+    if (this.doublePending) {
+      this.doublePending = false;
+      if (this.clockWant) {                                    // a double tap takes the clock away, however it came on
+        this.clockWant = false; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock off');
+      }
+    }
+    if (this.turnPending) {
+      this.turnPending = false;
+      const r = this.turnReport, n = v => v.toFixed(0);
+      if (this.turnLog) this.say(`turn out=${n(r.out)} net=${n(r.net)} all=${n(r.all)} ms=${r.ms} peak=${n(r.peak)} moved=${r.moved.toFixed(2)} shook=${+r.shook} spun=${+r.spun} twist=${+r.twist}`);
     }
     if (this.twistPending) {
       this.twistPending = false;

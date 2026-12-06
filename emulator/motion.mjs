@@ -9,6 +9,7 @@ export const ROLL_PX = 8000, ROLL_DRAG = 2.5, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3
 export const LEVEL_DEG = 3;
 export const TURN_PER_DPS = 0.15, TURN_MAX = 65;
 export const TWIST_DPS = 30, TWIST_MIN = 60, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40, TWIST_STILL_MS = 800;
+export const TURN_REPORT_MIN = 15;
 
 export class Motion {
   constructor() {
@@ -20,6 +21,8 @@ export class Motion {
     this.movedPending = false; this.movedPeak = 0;
     this.spunPending = false; this.spunTurns = 0;
     this.twistPending = false; this.twistDeg = 0;
+    this.turnPending = false; this.turnOut = 0; this.turnNet = 0; this.turnAll = 0; this.turnPeak = 0; this.turnMoved = 0; this.turnMs = 0;
+    this.turnShook = false; this.turnSpun = false; this.turnTwist = false;
     this.shaking = false; this.calm = true;
     // private, as motion.h has them
     this.first = true;
@@ -30,7 +33,7 @@ export class Motion {
     this.th = 0; this.thv = 0; this.ph = 0; this.phv = 0;
     this.yh = 0; this.yhv = 0; this.yawRate = 0; this.moveSpin = 0; this.spinSum = 0;
     this.lastSpin = 0;
-    this.twStart = 0; this.twStir = 0; this.twNet = 0; this.twPeak = 0; this.twAll = 0;
+    this.twStart = 0; this.twStir = 0; this.twNet = 0; this.twPeak = 0; this.twAll = 0; this.twFast = 0; this.twMoved = 0;
     this.sp = 0; this.sv = 0;
     this.lastHard = 0; this.shakeStart = 0; this.calmSince = 0; this.shakeSaid = false;
   }
@@ -116,15 +119,22 @@ export class Motion {
     // a twist: open from the first sample turning faster than TWIST_DPS, closed once nothing has moved for
     // TWIST_STILL_MS
     const stir = linMag > 0.05 || this.spin > 15;
-    if (!this.twStart && Math.abs(this.yawRate) > TWIST_DPS) { this.twStart = ms; this.twNet = 0; this.twPeak = 0; this.twAll = 0; }
+    if (!this.twStart && Math.abs(this.yawRate) > TWIST_DPS) { this.twStart = ms; this.twNet = 0; this.twPeak = 0; this.twAll = 0; this.twFast = 0; this.twMoved = 0; }
     if (this.twStart) {
       this.twNet = f(this.twNet + this.yawRate * dt); this.twAll = f(this.twAll + Math.abs(this.yawRate) * dt);
       if (Math.abs(this.twNet) > Math.abs(this.twPeak)) this.twPeak = this.twNet;
+      if (Math.abs(this.yawRate) > this.twFast) this.twFast = Math.abs(this.yawRate);
+      if (linMag > this.twMoved) this.twMoved = linMag;
       if (stir) this.twStir = ms;
-      if (this.shakePending || this.spunPending) this.twStart = 0;
-      else if (ms - this.twStir >= TWIST_STILL_MS) {
+      const cut = this.shakePending || this.spunPending;        // a shake or a spin said: the turn was theirs
+      if (cut || ms - this.twStir >= TWIST_STILL_MS) {
         const out = Math.abs(this.twPeak);
-        if (out >= TWIST_MIN && out <= TWIST_MAX && Math.abs(this.twNet) <= TWIST_BACK && this.twAll <= f(2 * out + TWIST_SLACK)) { this.twistDeg = this.twPeak; this.twistPending = true; }
+        const twist = !cut && out >= TWIST_MIN && out <= TWIST_MAX && Math.abs(this.twNet) <= TWIST_BACK && this.twAll <= f(2 * out + TWIST_SLACK);
+        if (twist) { this.twistDeg = this.twPeak; this.twistPending = true; }
+        if (out >= TURN_REPORT_MIN) {
+          Object.assign(this, { turnOut: this.twPeak, turnNet: this.twNet, turnAll: this.twAll, turnMs: this.twStir - this.twStart, turnPeak: this.twFast,
+            turnMoved: this.twMoved, turnShook: this.shakePending, turnSpun: this.spunPending, turnTwist: twist, turnPending: true });
+        }
         this.twStart = 0;
       }
     }

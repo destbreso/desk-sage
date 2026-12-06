@@ -21,6 +21,7 @@ constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
 // goes one way and never comes back, and a quarter turn left turned does not come back either.
 constexpr float TWIST_DPS = 30, TWIST_MIN = 60, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40;
 constexpr uint32_t TWIST_STILL_MS = 800;
+constexpr float TURN_REPORT_MIN = 15;   // a turn that went out this far is reported when it closes, to read a hand by
 
 struct Motion {
   // Which way is up, in the sensor's axes (at rest the accelerometer reads 1 g upward): carried through a move by the
@@ -56,6 +57,11 @@ struct Motion {
   // twisted a quarter out and back and let go, with how far it went out (degrees, counterclockwise seen from above
   // positive). Never in the same turn as a shake or a spin, and not also a move.
   bool twistPending = false; float twistDeg = 0;
+  // every turn it followed that went out 15 degrees or more, when it closes (main.cpp says it under "M 1"): how far it
+  // went out (signed) and where it ended, how far it turned in all, for how long, its fastest turn (degrees a second),
+  // the strongest move during it (g), and whether a shake, a spin or a twist was said as it closed
+  bool turnPending = false; float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0; uint32_t turnMs = 0;
+  bool turnShook = false, turnSpun = false, turnTwist = false;
   // For taps: whether it shakes, and whether it was at rest until this sample (read before this sample, which carries
   // a tap's own jolt): one being held, tilted or slid jolts too, and is not tapped.
   bool shaking = false, calm = true;
@@ -137,15 +143,22 @@ struct Motion {
     // a twist: open from the first sample turning faster than TWIST_DPS, summing the turn every sample (where it is
     // from the start, the farthest it went, and how far in all), closed once nothing has moved for TWIST_STILL_MS
     bool stir = linMag > 0.05f || spin > 15;
-    if (!twStart && fabsf(yawRate) > TWIST_DPS) { twStart = ms; twNet = twPeak = twAll = 0; }
+    if (!twStart && fabsf(yawRate) > TWIST_DPS) { twStart = ms; twNet = twPeak = twAll = twFast = twMoved = 0; }
     if (twStart) {
       twNet += yawRate * dt; twAll += fabsf(yawRate) * dt;
       if (fabsf(twNet) > fabsf(twPeak)) twPeak = twNet;
+      if (fabsf(yawRate) > twFast) twFast = fabsf(yawRate);
+      if (linMag > twMoved) twMoved = linMag;
       if (stir) twStir = ms;
-      if (shakePending || spunPending) twStart = 0;
-      else if (ms - twStir >= TWIST_STILL_MS) {
+      bool cut = shakePending || spunPending;                    // a shake or a spin said: the turn was theirs
+      if (cut || ms - twStir >= TWIST_STILL_MS) {
         float out = fabsf(twPeak);
-        if (out >= TWIST_MIN && out <= TWIST_MAX && fabsf(twNet) <= TWIST_BACK && twAll <= 2 * out + TWIST_SLACK) { twistDeg = twPeak; twistPending = true; }
+        bool twist = !cut && out >= TWIST_MIN && out <= TWIST_MAX && fabsf(twNet) <= TWIST_BACK && twAll <= 2 * out + TWIST_SLACK;
+        if (twist) { twistDeg = twPeak; twistPending = true; }
+        if (out >= TURN_REPORT_MIN) {
+          turnOut = twPeak; turnNet = twNet; turnAll = twAll; turnMs = twStir - twStart; turnPeak = twFast; turnMoved = twMoved;
+          turnShook = shakePending; turnSpun = spunPending; turnTwist = twist; turnPending = true;
+        }
         twStart = 0;
       }
     }
@@ -166,6 +179,7 @@ struct Motion {
   float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0, spinSum = 0;  // its turn, the spin, how far the cube turned
   uint32_t lastSpin = 0;
   uint32_t twStart = 0, twStir = 0; float twNet = 0, twPeak = 0, twAll = 0;   // a twist under way: since, last moved, how far
+  float twFast = 0, twMoved = 0;                                  // and its fastest turn and strongest move
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
 };

@@ -2,9 +2,10 @@
 // the emulator's emulator/motion.mjs to it.
 // stdin, a sample a line:  <ms> <dt in s> <x> <y> <z> <gx> <gy> <gz>   (g and degrees a second, the sensor's axes)
 // stdout, a line a sample: <ms> <upX> <upY> <upZ> <lean> <leanRate> <slide> <pitch> <pitchRate> <turn> <turnRate>
-//                          <spinSoFar> <shaking> <calm> <what it reported this sample, or ->
+//                          <spinSoFar> <shaking> <calm> <what it reported this sample, joined by |, or ->
 // What it reports is cleared after each sample, as the board's loop clears it.
 #include <cstdio>
+#include <cstring>
 #include "motion.h"
 
 int main() {
@@ -13,12 +14,19 @@ int main() {
   float dt, x, y, z, gx, gy, gz;
   while (scanf("%u %f %f %f %f %f %f %f", &ms, &dt, &x, &y, &z, &gx, &gy, &gz) == 8) {
     m.step(x, y, z, gx, gy, gz, dt, ms);
-    char said[64] = "-";
-    if (m.shakePending) snprintf(said, sizeof said, "shake:%.1f", m.shakeSecs);
-    else if (m.spunPending) snprintf(said, sizeof said, "spun:%.1f", m.spunTurns);
-    else if (m.movedPending) snprintf(said, sizeof said, "moved:%.2f", m.movedPeak);
-    else if (m.twistPending) snprintf(said, sizeof said, "twist:%.0f", m.twistDeg);
-    m.shakePending = m.spunPending = m.movedPending = m.twistPending = false;
+    char said[256] = "", one[96];
+    auto add = [&](const char* s) { if (*said) strcat(said, "|"); strcat(said, s); };
+    if (m.shakePending) { snprintf(one, sizeof one, "shake:%.1f", m.shakeSecs); add(one); }
+    if (m.spunPending) { snprintf(one, sizeof one, "spun:%.1f", m.spunTurns); add(one); }
+    if (m.movedPending) { snprintf(one, sizeof one, "moved:%.2f", m.movedPeak); add(one); }
+    if (m.twistPending) { snprintf(one, sizeof one, "twist:%.0f", m.twistDeg); add(one); }
+    if (m.turnPending) {
+      snprintf(one, sizeof one, "turn:%.0f,%.0f,%.0f,%u,%.0f,%.2f,%d%d%d", m.turnOut, m.turnNet, m.turnAll, (unsigned)m.turnMs, m.turnPeak, m.turnMoved,
+               m.turnShook, m.turnSpun, m.turnTwist);
+      add(one);
+    }
+    if (!*said) strcpy(said, "-");
+    m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = false;
     printf("%u %.5f %.5f %.5f %.4f %.3f %.4f %.4f %.3f %.4f %.3f %.3f %d %d %s\n", ms, m.upX, m.upY, m.upZ, m.lean, m.leanRate,
            m.slide, m.pitch, m.pitchRate, m.turn, m.turnRate, m.spinSoFar, m.shaking ? 1 : 0, m.calm ? 1 : 0, said);
   }
