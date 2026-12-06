@@ -1,8 +1,9 @@
 // The clock (sheet 25): the time as a picture for Sage's glyph engine (sage-glyphs.js) to read cell by cell, in three
 // looks. A: the hours over the minutes in Menlo Bold, the colon a square in its eyes' green, so it forms first as its
 // eyes do. B: the same on one line. C: seven segments stacked, each bar two cells thick so every stroke reads in the
-// glyph grid. The board draws the clock itself (firmware/src/clock.h) from the cells tools/clock_cells.mjs reads from
-// this file. Part of Sage's art: see LICENSE-ART.md.
+// glyph grid, with A's colon in the gap between the hours and the minutes (sheet 26). The board draws the clock itself
+// (firmware/src/clock.h) from the cells tools/clock_cells.mjs reads from this file. Part of Sage's art: see
+// LICENSE-ART.md.
 (function () {
   const GREEN = "#9be59a", CREAM = "#f2ede2";
   const SEG = { 0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g", " ": "" };
@@ -10,7 +11,7 @@
 
   /**
    * The time as a picture: `chars` the four places (the hours' tens and units, the minutes' tens and units), each a
-   * digit, "-" for a time it does not know, or " " for nothing there; `colon` whether the colon shows (C has none).
+   * digit, "-" for a time it does not know, or " " for nothing there; `colon` whether the colon shows.
    */
   function digits(o, look, chars, colon) {
     o.fillStyle = "#000"; o.fillRect(0, 0, 240, 240);
@@ -33,6 +34,7 @@
       };
       seg(chars[0], 24, 20, 80, 92, 16); seg(chars[1], 136, 20, 80, 92, 16);
       seg(chars[2], 24, 128, 80, 92, 16); seg(chars[3], 136, 128, 80, 92, 16);
+      if (colon) { o.fillStyle = GREEN; o.fillRect(112, 112, 16, 16); }
     }
   }
 

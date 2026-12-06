@@ -125,17 +125,19 @@ describe('the clock', () => {
     assert.equal(m.b.clockShown, null, 'Sage on the screen again');
   });
 
-  test('it forms from the colon outward, as Sage forms from its eyes', () => {
+  test('it forms from the colon outward, as Sage forms from its eyes, in every look', () => {
     const b = make().b, f = b.face, out = new Uint8Array(clockface.FRAME_BYTES);
-    clockface.read(f, 0, [1, 4, 2, 7], true);
-    const colon = new Set(greenCells(f).map(c => (c % 30) * 8 + 4 + ',' + (Math.floor(c / 30) * 8 + 4)));
-    assert.equal(colon.size, 4);
-    let first = null;
-    for (let r = 0; r <= 1 && !first; r += 0.02) {
-      const n = clockface.frame(f, out, clockface.FORM, r, 0, false, 100);
-      if (n > 2) first = Array.from({ length: (n - 2) / 7 }, (_, i) => (out[2 + 7 * i] | out[3 + 7 * i] << 8) + ',' + (out[4 + 7 * i] | out[5 + 7 * i] << 8));
+    for (const look of [0, 1, 2]) {
+      clockface.read(f, look, [1, 4, 2, 7], true);
+      const colon = new Set(greenCells(f).map(c => (c % 30) * 8 + 4 + ',' + (Math.floor(c / 30) * 8 + 4)));
+      assert.ok(colon.size >= 4, `look ${'abc'[look]}: ${colon.size} colon cells`);
+      let first = null;
+      for (let r = 0; r <= 1 && !first; r += 0.02) {
+        const n = clockface.frame(f, out, clockface.FORM, r, 0, false, 100);
+        if (n > 2) first = Array.from({ length: (n - 2) / 7 }, (_, i) => (out[2 + 7 * i] | out[3 + 7 * i] << 8) + ',' + (out[4 + 7 * i] | out[5 + 7 * i] << 8));
+      }
+      assert.ok(first && first.every(p => colon.has(p)), `look ${'abc'[look]}, the first cells formed: ${first}`);
     }
-    assert.ok(first && first.every(p => colon.has(p)), `the first cells formed: ${first}`);
   });
 
   test('C switches it, "on" and "off" say which, a, b and c set its look, anything else is refused', () => {
@@ -149,7 +151,7 @@ describe('the clock', () => {
     }
   });
 
-  test('the three looks draw the same time three ways; A and B with a green colon, C with none', () => {
+  test('the three looks draw the same time three ways, each with its colon in Sage\'s eyes\' green', () => {
     const pictures = {};
     for (const look of 'abc') {
       const m = make();
@@ -161,7 +163,7 @@ describe('the clock', () => {
     for (const [x, y] of [['a', 'b'], ['b', 'c'], ['a', 'c']]) assert.ok(pictures[x].fb.some((v, i) => v !== pictures[y].fb[i]), `${x} and ${y} differ`);
     assert.equal(pictures.a.green, 4);
     assert.ok(pictures.b.green >= 4);
-    assert.equal(pictures.c.green, 0);
+    assert.equal(pictures.c.green, 4, 'C\'s colon, a square in the middle (sheet 26)');
     assert.ok(pictures.c.cells > 150, `C lights ${pictures.c.cells} cells`);
   });
 
