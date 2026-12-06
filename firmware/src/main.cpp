@@ -24,7 +24,9 @@
 // first, "C idle"), once at least two of its fidgets have played. Then anything happening brings Sage back: a mood
 // other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
-// A double tap on the glass (two taps within 700 ms, each by the tap rule) takes either clock away, the same way.
+// Three taps on the glass (each within 700 ms of the last, each by the tap rule) put the clock on by hand while Sage
+// shows: Sage answers the first at once as ever, and the third cuts that answer short for the dissolve. A double tap
+// takes either clock away, the same way back.
 // When the time changes while it shows, only the places that change move, made of the same glyphs (sheet 27): each
 // minute as particles, rain or decode, never the same way twice running; on the hour the particles at their biggest,
 // from the colon out; at night (the green ink) the rain, slower and softer.
@@ -64,6 +66,7 @@
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
 // The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
+// "taps 3" when the glass was tapped three times running (then "clock on" if that put the clock on),
 // "spun <turns>" when it was spun on the desk three quarters of a turn or more, "twist <degrees>" when it was
 // twisted a quarter out and back and let go, with how far it went out (then "clock on" or "clock off"; "clock idle"
 // when it comes on by itself, "clock off" when something brings Sage back), and
@@ -588,7 +591,7 @@ static void backlight(uint32_t now) {
 // Sampled about 1000 times a second on core 0 so short taps aren't missed while core 1 is drawing.
 // A tap is a sharp jolt: the acceleration jumps away from its slow-moving average.
 constexpr int IMU_SDA = 47, IMU_SCL = 48;
-constexpr uint32_t DOUBLE_MIN_MS = 100, DOUBLE_MAX_MS = 700;   // a double tap's second knock, after its first
+constexpr uint32_t KNOCK_MIN_MS = 100, KNOCK_GAP_MS = 700;    // knocks in a run: each this long after the last
 static uint8_t imuAddr = 0;
 static volatile bool tapPending = false;
 static volatile float tapThreshold = 0.15f, peakJolt = 0;   // a light tap on the glass, measured on the board
@@ -640,13 +643,13 @@ static motion::Motion mo;
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
 static volatile bool shakePending = false, movedPending = false, spunPending = false, twistPending = false;
-static volatile bool doublePending = false, turnPending = false;
+static volatile bool doublePending = false, triplePending = false, turnPending = false;
 static volatile float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0;
 static volatile uint32_t turnMs = 0; static volatile uint8_t turnFlags = 0;   // shook, spun, twist: bits 2, 1, 0
 static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
-  bool doubled = false;                            // the last tap already had its second knock
+  uint32_t lastKnock = 0; int knocks = 0;          // the run of knocks: the last one, and how many
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
@@ -670,10 +673,17 @@ static void imuTask(void*) {
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
       if (jolt > tapThreshold && !mo.shaking && mo.calm) {
-        // a double tap: a second knock by the same rule 100 to 700 ms after a tap (which, under 600 ms, is not a tap of
-        // its own: the gap keeps one tap's ringing from counting twice)
-        if (lastTap && !doubled && now - lastTap >= DOUBLE_MIN_MS && now - lastTap <= DOUBLE_MAX_MS) { doubled = true; doublePending = true; }
-        if (now - lastTap > 600) { lastTap = now; doubled = false; tapCount++; tapPending = true; }
+        // knocks in a run, each by the tap rule and 100 to 700 ms after the last: the second is a double tap, the third
+        // a triple. A knock under 600 ms after a tap is not a tap of its own (the gap keeps one tap's ringing from
+        // counting twice), so the first is answered at once and the run adds to it.
+        bool third = false;                        // the third knock is the clock's, never a tap of its own
+        if (!lastKnock || now - lastKnock >= KNOCK_MIN_MS) {
+          knocks = lastKnock && now - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
+          lastKnock = now;
+          if (knocks == 2) doublePending = true;
+          if (knocks == 3) { triplePending = true; third = true; }
+        }
+        if (!third && now - lastTap > 600) { lastTap = now; tapCount++; tapPending = true; }
       }
     }
     vTaskDelay(pdMS_TO_TICKS(1));
@@ -1371,6 +1381,14 @@ void loop() {
       if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
     }
     stirred(millis());                             // a clock that came on by itself goes, and the tap is spent on that
+  }
+  if (triplePending) {
+    triplePending = false;
+    say("taps 3");
+    if (!clockOn() && !clockWant && clockReady()) {  // three taps while Sage shows: the clock, by hand
+      if (A.kind[curSeq] == EVENT) { pendingEvent = pendingThen = follow = -1; settle(A.to[curSeq]); }   // the tap's answer cut short
+      clockWant = true; clockByHand = true; idleSince = millis(); idleFidgets = 0; say("clock on");
+    }
   }
   if (doublePending) {
     doublePending = false;

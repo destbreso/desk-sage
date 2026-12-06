@@ -223,12 +223,15 @@ describe('taps', () => {
     assert.equal(off.playing(), 'tap_hello(event)');
   });
 
-  test('a second knock within 600 ms is the same tap: the board has no double tap', () => {
+  test('a second knock within 600 ms is the same tap; a third within 700 ms of it is three taps, not a tap', () => {
     const m = make(); m.cmd('h 43200'); m.clock.t = 1000;
     m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(4);
     assert.equal(m.said.filter(l => l === 'tap').length, 1);
     m.run(400); m.b.sample(1.0); m.run(4);
-    assert.equal(m.said.filter(l => l === 'tap').length, 2);
+    assert.equal(m.said.filter(l => l === 'tap').length, 1);
+    assert.ok(m.said.includes('taps 3'), m.said.join(', '));
+    m.run(800); m.b.sample(1.0); m.run(4);
+    assert.equal(m.said.filter(l => l === 'tap').length, 2, 'a knock 0.8 s later is a tap again');
   });
 
   test('its own taps: any tap_* act but tap_dizzy, never the same twice running', () => {

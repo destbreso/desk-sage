@@ -413,6 +413,53 @@ describe('reading a hand (M) and the double tap', () => {
   });
 });
 
+describe('three taps', () => {
+  const knocks = (m, gap, n = 3) => { for (let i = 0; i < n; i++) { if (i) m.run(gap); m.b.sample(1.0); m.run(4); } };
+
+  test('while Sage shows: the first answered at once, the third puts the clock on by hand through the dissolve, cutting the answer short', () => {
+    const m = make();                                          // no bridge: the board answers the tap itself
+    m.b.sample(1.0); m.run(20);
+    const answer = m.b.state().playing;
+    assert.match(answer, /^tap_/, 'answered at once');
+    m.run(230); m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(8);
+    assert.deepEqual(m.said, ['tap', 'taps 3', 'clock on']);
+    assert.equal(m.b.state().playing, 'glyph_dissolve', `the answer (${answer}) cut short`);
+    assert.equal(m.b.state().clockFace.by, 'hand');
+    const seen = trace(m, 8000);
+    assert.deepEqual(states(seen), ['leaving', 'forming', 'showing']);
+    m.b.sample(1.0); m.run(1000);
+    assert.equal(m.state(), 'showing', 'a single tap leaves it');
+  });
+
+  test('with the bridge there, only the first tap is told, then taps 3 and clock on', () => {
+    const m = make();
+    m.cmd('h 52020'); m.said.length = 0;
+    knocks(m, 300);
+    assert.deepEqual(m.said, ['tap', 'taps 3', 'clock on']);
+  });
+
+  test('two quick taps, or three too slow, do not put it on', () => {
+    let m = make();
+    m.cmd('h 52020'); m.said.length = 0;
+    knocks(m, 300, 2); m.run(2000);
+    assert.deepEqual(m.said, ['tap']);
+    m = make();
+    m.cmd('h 52020'); m.said.length = 0;
+    knocks(m, 800); m.run(2000);
+    assert.deepEqual(m.said, ['tap', 'tap', 'tap'], 'three taps, each told');
+    assert.equal(m.state(), 'off');
+  });
+
+  test('three taps while the clock shows: the second takes it away, the third adds nothing', () => {
+    const m = make();
+    m.cmd('h 52020'); m.cmd('C'); m.run(9000); m.said.length = 0;
+    knocks(m, 300);
+    assert.deepEqual(m.said, ['clock off', 'taps 3']);
+    const back = trace(m, 9000);
+    assert.deepEqual(states(back), ['unforming', 'returning', 'off']);
+  });
+});
+
 describe('the time changing (sheet 27)', () => {
   // the clock on by hand at a time of day, then on until the next change starts (or `ms` passes)
   const showing = (time, opts) => { const m = make(SAGE, opts); m.cmd('h ' + time); m.cmd('C'); return m; };

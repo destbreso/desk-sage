@@ -23,7 +23,7 @@ export const BL_DAY = 255, BL_NIGHT = 70;
 export const HOST_TIMEOUT_MS = 60000, OFFLINE_MARK_AFTER_MS = 8000;
 export const NIGHT_FROM = 0, NIGHT_UNTIL = 8;
 export const TAP_GAP_MS = 600;                                  // imuTask: a jolt this soon after a tap is the same tap
-export const DOUBLE_MIN_MS = 100, DOUBLE_MAX_MS = 700;          // a double tap's second knock, after its first
+export const KNOCK_MIN_MS = 100, KNOCK_GAP_MS = 700;           // knocks in a run: each this long after the last
 export const CLIP_MAX_BYTES = 2 * 1024 * 1024;
 // The balance poses (sheets 20, 21 and 23): 3 * BALANCE_STEPS frames a side to side lean of (k - 6) * BALANCE_DEG, then as
 // many forward and back, then as many turned by (k - 6) * TURN_DEG, if the art has them
@@ -89,7 +89,7 @@ export class Board {
     this.mo = new Motion(); this.imuAt = -1; this.feel = null;
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
     this.twistPending = false; this.twistDeg = 0;
-    this.doublePending = false; this.doubled = false;           // a double tap, and whether the last tap had its second knock
+    this.doublePending = false; this.triplePending = false; this.lastKnock = 0; this.knocks = 0;   // the run of knocks
     this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
@@ -380,9 +380,16 @@ export class Board {
     const now = this.millis();
     if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
     if (jolt > this.tapThreshold && !this.mo.shaking && this.mo.calm) {
-      // a double tap: a second knock by the same rule 100 to 700 ms after a tap (under 600 ms, not a tap of its own)
-      if (this.lastTap && !this.doubled && now - this.lastTap >= DOUBLE_MIN_MS && now - this.lastTap <= DOUBLE_MAX_MS) { this.doubled = true; this.doublePending = true; }
-      if (now - this.lastTap > TAP_GAP_MS) { this.lastTap = now; this.doubled = false; this.tapCount++; this.tapPending = true; }
+      // knocks in a run, each by the tap rule and 100 to 700 ms after the last: the second a double tap, the third a
+      // triple; under 600 ms after a tap a knock is not a tap of its own
+      let third = false;                                       // the third knock is the clock's, never a tap of its own
+      if (!this.lastKnock || now - this.lastKnock >= KNOCK_MIN_MS) {
+        this.knocks = this.lastKnock && now - this.lastKnock <= KNOCK_GAP_MS ? this.knocks + 1 : 1;
+        this.lastKnock = now;
+        if (this.knocks === 2) this.doublePending = true;
+        if (this.knocks === 3) { this.triplePending = true; third = true; }
+      }
+      if (!third && now - this.lastTap > TAP_GAP_MS) { this.lastTap = now; this.tapCount++; this.tapPending = true; }
     }
   }
   // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
@@ -796,6 +803,14 @@ export class Board {
         if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }  // on its own, it answers itself, and is awake a while
       }
       this.stirred(this.millis());                             // a clock that came on by itself goes, and the tap is spent on that
+    }
+    if (this.triplePending) {
+      this.triplePending = false;
+      this.say('taps 3');
+      if (!this.clockOn() && !this.clockWant && this.clockReady()) {   // three taps while Sage shows: the clock, by hand
+        if (A.kind[this.curSeq] === EVENT) { this.pendingEvent = this.pendingThen = this.follow = -1; this.settle(A.to[this.curSeq]); }   // the tap's answer cut short
+        this.clockWant = true; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock on');
+      }
     }
     if (this.doublePending) {
       this.doublePending = false;
