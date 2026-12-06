@@ -20,7 +20,7 @@ const outAndBack = (t, rise, hold) => t < rise ? ease(t / rise) : t < rise + hol
 
 // Each gesture: its length in seconds and its pose at t: tilt about the device's z (positive: its top to your left),
 // tip about its x (positive: its top toward you), turn about its y (positive: counterclockwise seen from above), in
-// degrees; where it has moved, in mm; and the point it turns about.
+// degrees; where it has moved, in mm; and the point it turns about. One that `keep`s leaves the device where it ends.
 export const GESTURES = {
   'tilt-left': { label: 'Tilt ◀', did: 'tilted it to the left', seconds: 2.6, pose: t => ({ rz: 15 * outAndBack(t, 0.45, 1.7), pivot: [-HALF_W, 0, 0] }) },
   'tilt-right': { label: 'Tilt ▶', did: 'tilted it to the right', seconds: 2.6, pose: t => ({ rz: -15 * outAndBack(t, 0.45, 1.7), pivot: [HALF_W, 0, 0] }) },
@@ -30,7 +30,11 @@ export const GESTURES = {
   shake: { label: 'Shake', did: 'shook it', seconds: 1.8, pose: t => ({ x: shakeX(t, 1.6) }) },
   'shake-long': { label: 'Shake 3 s', did: 'shook it for 3 seconds', seconds: 3.6, pose: t => ({ x: shakeX(t, 3.4) }) },
   spin: { label: 'Spin', did: 'spun it round on the desk', seconds: 3.6, pose: t => ({ ry: spinDeg(t), x: tremble(t, 3.2), z: tremble(t + 0.37, 3.2), pivot: [0, 0, 0] }) },
+  quarter: { label: 'Quarter turn', did: 'turned it a quarter and let go', seconds: 2, keep: true,
+    pose: t => ({ ry: 90 * ease(t / QUARTER_S), x: tremble(t, QUARTER_S), z: tremble(t + 0.37, QUARTER_S), pivot: [0, 0, 0] }) },
 };
+// a quarter turn by hand: 90 degrees in 0.8 s (at most 177 degrees a second), the hand trembling until it lets go
+const QUARTER_S = 0.8;
 
 // A push to your left (the coin is on the right) and a hard stop, a pause, and back the same way: its speed rises over 0.15 s to 220 mm/s and
 // drops to nothing in 0.05 s (positions integrated once, a millisecond at a time).
@@ -123,12 +127,21 @@ export class Hand {
   reset() { Object.assign(this, new Hand()); }
   start(name, now) { const g = GESTURES[name]; if (!g || this.moving(now)) return false; this.g = g; this.at = now; return true; }
   busy(now) { return !!this.g && (now - this.at) / 1000 < this.g.seconds; }
+  // a gesture over: one that keeps hands where it ended to the hand, so the device stays there
+  end(now) {
+    if (!this.g || this.busy(now)) return;
+    if (this.g.keep) {
+      const e = this.g.pose(this.g.seconds);
+      for (const k of ['ry', 'x', 'z']) if (e[k]) { this.p[k] += e[k]; this.target[k] += e[k]; for (const h of this.hist) h.pose[k] += e[k]; }
+    }
+    this.g = null;
+  }
   // a gesture playing, the hand holding it, or the device still catching up with where it was let go
-  moving(now) { this.follow(Math.round(now)); return this.busy(now) || !!this.held || !this.settled(); }
+  moving(now) { this.end(now); this.follow(Math.round(now)); return this.busy(now) || !!this.held || !this.settled(); }
   settled() { return this.tk < 1e-3 && KEYS.every(k => Math.abs(this.v[k]) < 1e-3 && Math.abs(this.target[k] - this.p[k]) < 1e-3); }
 
   // ---------- the hand on the device ----------
-  grab(kind, now) { if (this.busy(now)) return false; this.follow(Math.round(now)); this.held = kind; this.from = { ...this.target }; return true; }
+  grab(kind, now) { this.end(now); if (this.busy(now)) return false; this.follow(Math.round(now)); this.held = kind; this.from = { ...this.target }; return true; }
   // dx, dy: how far the pointer moved since the grab, in px; mm: mm a px where the device is; right, toward: the
   // desk's directions to the screen's right and toward you, as unit [x, z]
   drag(dx, dy, now, mm = 0.15, right = [1, 0], toward = [0, 1]) {
@@ -149,6 +162,7 @@ export class Hand {
   }
   // back where it started, on the Mac mini's middle, facing you (the shorter way round)
   home(now) {
+    this.end(now);
     if (this.busy(now) || this.held) return;
     this.follow(Math.round(now));
     const turns = Math.round(this.p.ry / 360) * 360;
@@ -185,16 +199,15 @@ export class Hand {
   gestureAt(ms) {
     if (!this.g) return {};
     const t = (ms - this.at) / 1000;
-    return t < 0 || t >= this.g.seconds ? {} : this.g.pose(t);
+    return t < 0 ? {} : t >= this.g.seconds ? (this.g.keep ? this.g.pose(this.g.seconds) : {}) : this.g.pose(t);
   }
 
   pose(now) {
-    const ms = Math.round(now), p = compose(this.handAt(ms), this.gestureAt(ms));
-    if (this.g && !this.busy(now)) this.g = null;
-    return p;
+    this.end(now);
+    return compose(this.handAt(Math.round(now)), this.gestureAt(Math.round(now)));
   }
   reading(now) {
-    if (!this.moving(now)) { this.g = null; return REST; }
+    if (!this.moving(now)) return REST;
     return reading(s => compose(this.handAt(Math.round(s * HZ)), this.gestureAt(s * HZ)), now / 1000);
   }
 }

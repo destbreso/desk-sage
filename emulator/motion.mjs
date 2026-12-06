@@ -1,5 +1,5 @@
 // firmware/src/motion.h, line for line: which way is up, its body's balance on its treads, its roll across the cube's
-// floor, and the shakes, moves and spins it reports, from the motion sensor's samples. Stored values are rounded to
+// floor, and the shakes, moves, spins and quarter turns it reports, from the motion sensor's samples. Stored values are rounded to
 // float as the board keeps them; emulator/checks/motion_fidelity.mjs holds it to the header built for the Mac.
 
 const f = Math.fround;
@@ -8,6 +8,7 @@ export const SWAY_HZ = 1.4, SWAY_DAMP = 0.2, PUSH_DEG = 35, LEAN_MAX = 32;
 export const ROLL_PX = 8000, ROLL_DRAG = 2.5, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3, ROLL_MAX = 112;
 export const LEVEL_DEG = 3;
 export const TURN_PER_DPS = 0.15, TURN_MAX = 65;
+export const QUARTER_DPS = 30, QUARTER_MIN = 60, QUARTER_MAX = 135, QUARTER_SLACK = 30, QUARTER_STILL_MS = 800;
 
 export class Motion {
   constructor() {
@@ -18,6 +19,7 @@ export class Motion {
     this.shakePending = false; this.shakeSecs = 0;
     this.movedPending = false; this.movedPeak = 0;
     this.spunPending = false; this.spunTurns = 0;
+    this.quarterPending = false; this.quarterDeg = 0;
     this.shaking = false; this.calm = true;
     // private, as motion.h has them
     this.first = true;
@@ -28,6 +30,7 @@ export class Motion {
     this.th = 0; this.thv = 0; this.ph = 0; this.phv = 0;
     this.yh = 0; this.yhv = 0; this.yawRate = 0; this.moveSpin = 0; this.spinSum = 0;
     this.lastSpin = 0;
+    this.qStart = 0; this.qStir = 0; this.qNet = 0; this.qAll = 0;
     this.sp = 0; this.sv = 0;
     this.lastHard = 0; this.shakeStart = 0; this.calmSince = 0; this.shakeSaid = false;
   }
@@ -106,9 +109,23 @@ export class Motion {
     if (this.spinSum >= 270 && ms - this.lastSpin > 600) { this.spunTurns = f(this.spinSum / 360); this.spunPending = true; this.spinSum = 0; }
     this.spinSoFar = this.spinSum;
     if (this.moveStart && ms - this.lastMove > 500) {
-      // a move that was mostly a spin is the spin's, not a move of its own
-      if (this.lastMove - this.moveStart >= 100 && !this.moveShook && this.moveSpin < 90) { this.movedPeak = this.movePeak; this.movedPending = true; }
+      // a move that turned it a quarter's worth or more is the turn's (a quarter or a spin), not a move of its own
+      if (this.lastMove - this.moveStart >= 100 && !this.moveShook && this.moveSpin < QUARTER_MIN) { this.movedPeak = this.movePeak; this.movedPending = true; }
       this.moveStart = 0;
+    }
+    // a quarter turn: open from the first sample turning faster than QUARTER_DPS, closed once nothing has moved for
+    // QUARTER_STILL_MS
+    const stir = linMag > 0.05 || this.spin > 15;
+    if (!this.qStart && Math.abs(this.yawRate) > QUARTER_DPS) { this.qStart = ms; this.qNet = 0; this.qAll = 0; }
+    if (this.qStart) {
+      this.qNet = f(this.qNet + this.yawRate * dt); this.qAll = f(this.qAll + Math.abs(this.yawRate) * dt);
+      if (stir) this.qStir = ms;
+      if (this.shakePending || this.spunPending) this.qStart = 0;
+      else if (ms - this.qStir >= QUARTER_STILL_MS) {
+        const a = Math.abs(this.qNet);
+        if (a >= QUARTER_MIN && a <= QUARTER_MAX && f(this.qAll - a) <= QUARTER_SLACK) { this.quarterDeg = this.qNet; this.quarterPending = true; }
+        this.qStart = 0;
+      }
     }
     if (ms - this.lastHard > 2000) this.shakeSaid = false;
     this.shaking = !!this.shakeStart && ms - this.shakeStart > 300;
