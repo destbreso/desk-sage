@@ -96,6 +96,8 @@ export class Board {
     this.clockIdleMin = 3; this.idleSince = 0; this.idleFidgets = 0;     // the idle clock: its wait, since when, the fidgets in it
     this.clockRainAt = 0; this.clockRain0 = 0; this.clockPhase = 0;
     this.face = clockface.newFace(); this.clockOut = new Uint8Array(clockface.FRAME_BYTES); this.clockShown = null;
+    // the time changing (sheet 27): the change under way, the time last shown and the one it comes from
+    this.moving = clockface.newChange(); this.timeShown = [-2, -2, -2, -2]; this.changeFrom = null; this.shownLook = -1; this.lastWay = -1; this.changeAt = 0;
     this.balanceSeq = -1; this.balanceBoth = false; this.balanceTurn = false; this.balancing = false; this.settledAt = 0; this.drawnShift = 0;
     // the bridge
     this.lastHost = 0; this.clockAt = 0; this.clockBase = -1; this.hostSeen = false; this.offline = true;
@@ -554,19 +556,42 @@ export class Board {
     const colon = !t || t.ms < 500;                            // it blinks with the seconds; with no time, it stays
     return { chars, colon, key: 0x40000000 + (this.clockTick(now) * 2 + (colon ? 1 : 0)) % 0x40000000 };
   }
+  // clockChanging(): a change starts when the time shown changes while the clock shows, in the same look, and ends after
+  // its ticks; at night the soft rain, on the hour the big particles, else one of the three never the same as the last
+  clockChanging(now) {
+    const cf = clockface, m = this.moving;
+    if (!this.clockCovers()) { m.way = -1; this.shownLook = -1; return; }
+    const { chars } = this.clockNow(now), te = this.clockTick(now);
+    if (this.clockState === CLOCK_SHOWING && this.shownLook === this.clockLook && chars.some((c, p) => c !== this.timeShown[p])) {
+      let way;
+      if (this.A.moodName[this.target] === 'night') way = cf.NIGHT_RAIN;
+      else if (chars[2] === 0 && chars[3] === 0) way = cf.HOUR;
+      else {
+        const last = this.lastWay === cf.HOUR ? cf.PARTICLES : this.lastWay === cf.NIGHT_RAIN ? cf.RAIN_FALL : this.lastWay;
+        if (last < 0) way = this.random(3); else { way = this.random(2); if (way >= last) way++; }
+      }
+      this.changeFrom = this.timeShown.slice();
+      if (cf.prepare(m, this.clockLook, way, this.changeFrom, chars)) { this.changeAt = te; this.lastWay = way; }
+    }
+    if (m.way >= 0 && (this.clockState !== CLOCK_SHOWING || te - this.changeAt >= cf.changeTicks(m.way))) m.way = -1;
+    this.timeShown = chars.slice(); this.shownLook = this.clockLook;
+  }
   drawClock(now) {
-    const { chars, colon } = this.clockNow(now), cf = clockface;
+    const { chars, colon } = this.clockNow(now), cf = clockface, changing = this.moving.way >= 0;
+    const still = changing ? chars.map((c, p) => this.changeFrom[p] !== c ? cf.NONE : c) : null;
     const tp = this.clockTick(now) - this.clockPhase;
     let mode = cf.FULL, reveal = 1, rain = CLOCK_RAIN;
     if (this.clockState === CLOCK_FORMING) { mode = cf.FORM; reveal = cf.q(cf.ease(cf.seg(tp, 0, CLOCK_FORM_TICKS)), 0.02); rain = cf.q(0.9 - 0.65 * cf.seg(tp, 0, CLOCK_FORM_TICKS), 0.05); }
     else if (this.clockState === CLOCK_UNFORMING) { mode = cf.DISSOLVE; reveal = cf.q(1 - cf.ease(cf.seg(tp, 0, CLOCK_UNFORM_TICKS)), 0.02); rain = cf.q(0.25 + 0.65 * cf.seg(tp, 0, CLOCK_UNFORM_TICKS), 0.05); }
     else if (this.clockState === CLOCK_RETURNING) { mode = cf.DISSOLVE; reveal = 0; rain = 0.9; }
-    cf.read(this.face, this.clockLook, chars, colon);
+    cf.read(this.face, this.clockLook, still || chars, colon);
     const night = this.A.moodName[this.target] === 'night';
-    const n = cf.frame(this.face, this.clockOut, mode, reveal, rain, night, this.clockTick(now));
+    const u = changing ? cf.clamp01((this.clockTick(now) - this.changeAt) / cf.changeTicks(this.moving.way)) : 0;
+    const n = cf.frame(this.face, this.clockOut, mode, reveal, rain, night, this.clockTick(now), changing ? this.moving : null, u);
     glyphs.draw(this.fb, this.A.srcs[0].atlas, this.clockOut, 0, n);
     this.cv.anchored = false;
-    this.clockShown = { state: CLOCK_STATES[this.clockState], mode, reveal, rain, chars, colon, ink: night ? 'green' : 'cream', glyphs: (n - 2) / 7 };   // for the tests
+    this.clockShown = { state: CLOCK_STATES[this.clockState], mode, reveal, rain, chars, colon, ink: night ? 'green' : 'cream', glyphs: (n - 2) / 7,
+      way: changing ? this.moving.way : null, u, still };    // for the tests
   }
   clockReply() {
     const { chars } = this.clockNow(this.millis()), c = p => chars[p] === clockface.DASH ? '-' : String(chars[p]);
@@ -814,7 +839,7 @@ export class Board {
       }
     }
     const now = this.millis();                                 // read after the tap: an act started this pass must not look old
-    this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.idleClock(now); this.clockStep(now); this.backlight(now);
+    this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.idleClock(now); this.clockStep(now); this.clockChanging(now); this.backlight(now);
     const age = (now - this.seqStart) | 0;                     // signed: something started after 'now' is age 0
     let tick = age > 0 ? Math.floor((Math.imul(age, A.fps) >>> 0) / 1000) : 0;   // uint32 arithmetic, as on the board
     if (A.kind[this.curSeq] !== LOOP && tick >= A.len[this.curSeq]) { this.clockLeft(this.curSeq, now); this.settle(A.to[this.curSeq]); tick = 0; }
@@ -876,6 +901,7 @@ export class Board {
       colour: [this.tintR, this.tintG, this.tintB].map(v => Math.round(v)), overlay: [this.ovWorking, this.ovWaiting, this.ovUnseen],
       offline: this.offline, heard: this.hostSeen ? now - this.lastHost : null, offlineMark: this.offlineMark(now), anchors: this.A.anchors, antenna: this.drawnOnAntenna, taps: this.tapCount,
       clock: this.clockBase < 0 ? null : (this.clockBase + Math.floor((now - this.clockAt) / 1000)) % 86400,
+      clockChange: this.moving.way >= 0 ? ['particles', 'rain', 'decode', 'hour', 'night'][this.moving.way] : null,
       clockFace: { state: CLOCK_STATES[this.clockState], on: this.clockWant, by: this.clockByHand ? 'hand' : 'idle', look: 'abc'[this.clockLook], idle: this.clockIdleMin, glyphs: this.face.found },
       frames: A.nFrames, seqs: A.nSeqs, clips: this.clips(), problems: this.problems.slice(),
     };

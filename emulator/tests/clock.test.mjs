@@ -19,9 +19,9 @@ const DASH = clockface.DASH;
 
 // a board playing Sage's art, out of the rain after its boot, with a hand on it and what it says (and when); for long
 // runs, without drawing
-function make(art = SAGE, { draw = true } = {}) {
+function make(art = SAGE, { draw = true, random = () => 0 } = {}) {
   const clock = { t: 0 }, said = [], at = [];
-  const b = new Board({ millis: () => clock.t, micros: () => clock.t * 1000, random: () => 0, say: l => { said.push(l); at.push(clock.t); }, inflate });
+  const b = new Board({ millis: () => clock.t, micros: () => clock.t * 1000, random, say: l => { said.push(l); at.push(clock.t); }, inflate });
   const hand = new Hand();
   b.feel = ms => hand.reading(ms);
   if (!draw) { b.drawFrame = () => {}; b.drawClock = () => {}; b.drawOverlay = () => {}; }
@@ -410,6 +410,70 @@ describe('reading a hand (M) and the double tap', () => {
     m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(2000);
     assert.deepEqual(m.said, ['tap']);
     assert.equal(m.state(), 'off');
+  });
+});
+
+describe('the time changing (sheet 27)', () => {
+  // the clock on by hand at a time of day, then on until the next change starts (or `ms` passes)
+  const showing = (time, opts) => { const m = make(SAGE, opts); m.cmd('h ' + time); m.cmd('C'); return m; };
+  const untilChange = (m, ms = 70000) => { for (let i = 0; i < ms && !m.b.state().clockChange; i += 4) m.run(4); return m.b.state().clockChange; };
+  // a picture's place: the columns and rows of look C's four places
+  const placeOf = k => { const c = k % 30, r = Math.floor(k / 30); return (r >= 16 ? 2 : 0) + (c >= 15 ? 1 : 0); };
+
+  test('when the minute changes only the places that change move, in about 0.8 s, and the colon stays', () => {
+    const m = showing(52071);                                   // 14:27:51: it shows by 14:28
+    assert.ok(untilChange(m, 12000), 'a change at 14:28');
+    const c = m.b.moving, sh = m.b.clockShown;
+    assert.deepEqual(sh.still, [1, 4, 2, clockface.NONE], 'the hours and the minutes\' tens stay');
+    assert.ok(c.nFrom > 20 && c.nTo > 20);
+    assert.ok([...c.from.subarray(0, c.nFrom), ...c.to.subarray(0, c.nTo)].every(k => placeOf(k) === 3), 'only the minutes\' units move');
+    assert.equal(greenCells(m.b.face).length, 4, 'the colon in the picture that stays');
+    const started = m.clock.t;
+    while (m.b.state().clockChange) m.run(4);
+    const took = m.clock.t - started;
+    assert.ok(took >= 740 && took <= 880, `it took ${took} ms (20 of the rain's ticks, on twos)`);
+    assert.deepEqual(m.b.clockShown.chars, [1, 4, 2, 8]);
+    assert.equal(m.b.clockShown.still, null, 'whole again');
+  });
+
+  test('each minute one of the three ways, never the same twice running', () => {
+    let seed = 7;
+    const random = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+    const m = showing(52071, { draw: false, random }), ways = [];
+    m.run(8000, 20);
+    for (let i = 0; i < 12 * 60000; i += 20) { m.run(20, 20); const w = m.b.state().clockChange; if (w && w !== ways.at(-1)?.w) ways.push({ w, t: m.clock.t }); else if (!w && ways.length && ways.at(-1).w) ways.push({ w: null }); }
+    const seen = ways.filter(x => x.w).map(x => x.w);
+    assert.ok(seen.length >= 11, `${seen.length} changes`);
+    assert.ok(seen.every(w => ['particles', 'rain', 'decode'].includes(w)), seen.join(' '));
+    assert.ok(seen.every((w, i) => !i || w !== seen[i - 1]), `never twice running: ${seen.join(' ')}`);
+    assert.equal(new Set(seen).size, 3, 'all three');
+  });
+
+  test('on the hour, the particles at their biggest, for longer', () => {
+    const m = showing(50391);                                   // 13:59:51
+    assert.equal(untilChange(m, 12000), 'hour');
+    assert.deepEqual(m.b.clockShown.still, [1, clockface.NONE, clockface.NONE, clockface.NONE], '13:59 to 14:00');
+    m.run(1000);
+    assert.equal(m.b.state().clockChange, 'hour', 'still going after a second');
+    m.run(300);
+    assert.equal(m.b.state().clockChange, null);
+  });
+
+  test('at night (the green ink), the rain, slower and softer', () => {
+    const m = showing(7191);                                    // 01:59:51, the hour too: the night wins
+    m.cmd('s night');
+    assert.equal(untilChange(m, 12000), 'night');
+    m.run(400);
+    assert.equal(m.b.clockShown.ink, 'green');
+    m.run(600);
+    assert.equal(m.b.state().clockChange, 'night', 'still going after a second (1.17 s in all, against 0.83)');
+  });
+
+  test('a new look, or the time it did not know, is no change of the time', () => {
+    const m = showing(52011);                                   // 14:26:51
+    m.run(8000);
+    m.cmd('C a'); m.run(500);
+    assert.equal(m.b.state().clockChange, null, 'a new look shows at once');
   });
 });
 

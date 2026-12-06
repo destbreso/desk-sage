@@ -2,7 +2,8 @@
 // atlas, the way Sage's glyph engine (design/sage-glyphs.js) draws Sage made of the rain. Every function mirrors the one
 // of the same name there: change one, change both. The arithmetic is the engine's own (JavaScript's doubles), with one
 // difference from the design: a cell's distance from the middle is Math.sqrt of the sum of squares, as the board's
-// sqrt() takes it, where the design calls Math.hypot (the same value but for the last bit).
+// sqrt() takes it, where the design calls Math.hypot (the same value but for the last bit). The time changing (sheet
+// 27) arcs as 4k(1 - k), as clock.h does, where the sheet drew sin(pi k).
 // Part of Sage's art: see LICENSE-ART.md.
 
 import { RAIN, PRINTS, PLACES, CHARS, CELLS, FIRST } from './clock_cells.mjs';
@@ -10,10 +11,13 @@ import { RAIN, PRINTS, PLACES, CHARS, CELLS, FIRST } from './clock_cells.mjs';
 export { RAIN };
 
 export const N = 30;
-export const MAX_GLYPHS = N * 15 + N * N;
+export const MAX_GLYPHS = N * 15 + 3 * N * N;
 export const FRAME_BYTES = 2 + 7 * MAX_GLYPHS;
 export const DASH = 10, NONE = -1;
 export const FULL = 0, FORM = 1, DISSOLVE = 2;
+export const PARTICLES = 0, RAIN_FALL = 1, DECODE = 2, HOUR = 3, NIGHT_RAIN = 4;
+export const CHANGE_TICKS = 20, CHANGE_SLOW_TICKS = 28;
+export const changeTicks = way => way >= HOUR ? CHANGE_SLOW_TICKS : CHANGE_TICKS;
 
 export function toInt32(d) { return d | 0; }
 export function hash(a, b, c = 0) { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -76,8 +80,39 @@ export function read(f, look, chars, colon) {
   }
 }
 
+export function newChange() {
+  return { way: -1, sum: new Uint16Array(N * N * 3), from: new Uint16Array(N * N), to: new Uint16Array(N * N), nFrom: 0, nTo: 0 };
+}
+// litPlaces(): the moving places' cells alone, lit, row by row, as the engine reads them
+function litPlaces(c, look, chars, moves, list) {
+  const s = c.sum;
+  s.fill(0);
+  for (let p = 0; p < PLACES; p++) if (moves[p] && chars[p] >= 0)
+    for (let i = FIRST[look][p * CHARS + chars[p]]; i < FIRST[look][p * CHARS + chars[p] + 1]; i++) {
+      const k = CELLS[4 * i] & 0x7FFF;
+      s[k * 3] += CELLS[4 * i + 1]; s[k * 3 + 1] += CELLS[4 * i + 2]; s[k * 3 + 2] += CELLS[4 * i + 3];
+    }
+  let n = 0;
+  for (let k = 0; k < N * N; k++) {
+    if (!s[k * 3] && !s[k * 3 + 1] && !s[k * 3 + 2]) continue;
+    const R = s[k * 3] / 64, G = s[k * 3 + 1] / 64, B = s[k * 3 + 2] / 64;
+    if (0.2126 * R + 0.7152 * G + 0.0722 * B >= 12) list[n++] = k;
+  }
+  return n;
+}
+// prepare(): the time going from `from` to `to` in a way; returns the places that stay (the moving ones NONE), or null
+// if nothing changes
+export function prepare(c, look, way, from, to) {
+  const moves = from.map((v, p) => v !== to[p]), still = to.map((v, p) => moves[p] ? NONE : v), any = moves.some(Boolean);
+  c.way = any ? way : -1;
+  c.nFrom = litPlaces(c, look, from, moves, c.from);
+  c.nTo = litPlaces(c, look, to, moves, c.to);
+  if (!c.nFrom || !c.nTo) { if (c.way === PARTICLES || c.way === HOUR) c.way = RAIN_FALL; }
+  return any ? still : null;
+}
+
 // frame(): one frame of the clock into out (a Uint8Array of FRAME_BYTES), returning its length
-export function frame(f, out, mode, reveal, rain, greenInk, t) {
+export function frame(f, out, mode, reveal, rain, greenInk, t, change = null, u = 0) {
   let o = 0;
   out[o++] = 0; out[o++] = 0;
   const put = (x, y, ch, r, g, b, a) => {
@@ -130,6 +165,48 @@ export function frame(f, out, mode, reveal, rain, greenInk, t) {
     else if (green) put(x, y, ch, 196, 255, 190, alpha * Math.min(1, 0.55 + L / 255));
     else if (greenInk) put(x, y, ch, 120 + 90 * k, 200 + 55 * k, 120 + 80 * k, alpha * (0.45 + 0.55 * k));
     else put(x, y, ch, R * 0.25 + 230 * k * 0.75, G * 0.25 + 226 * k * 0.75, B * 0.25 + 214 * k * 0.75, alpha);
+  }
+  if (change && change.way >= 0) {
+    const c = change, soft = c.way === NIGHT_RAIN;
+    const glyph = (a, b, T) => Math.floor(hash(a, b, Math.floor(T / 3)) * RAIN);
+    const move = (x, y, ch, a, fl) => {
+      if (y > 248) return;
+      const k = soft ? 0.6 : 1;
+      if (fl > 0) put(x, y, ch, 235, 255, 230, a * (0.6 + 0.4 * fl) * k);
+      else if (soft) put(x, y, ch, 210, 255, 200, a * k);
+      else put(x, y, ch, 232, 228, 216, a);
+    };
+    if (c.way === PARTICLES || c.way === HOUR) {
+      const big = c.way === HOUR, n = c.nFrom > c.nTo ? c.nFrom : c.nTo;
+      for (let i = 0; i < n; i++) {
+        const s = c.from[Math.floor((i * c.nFrom) / n)], e = c.to[Math.floor((i * c.nTo) / n)];
+        const x0 = s % N * 8 + 4, y0 = Math.floor(s / N) * 8 + 4, x1 = e % N * 8 + 4, y1 = Math.floor(e / N) * 8 + 4;
+        const d = big ? 0.3 * Math.min(1, Math.sqrt((x0 - 120) * (x0 - 120) + (y0 - 120) * (y0 - 120)) / 170) : 0.25 * hash(i, 7);
+        const kk = ease(clamp01((u - d) / (big ? 0.7 : 0.75))), arch = 4 * kk * (1 - kk), size = big ? 2 : 1;
+        const x = x0 + (x1 - x0) * kk + arch * (hash(i, 9) - 0.5) * 40 * size, y = y0 + (y1 - y0) * kk - arch * (18 + 30 * hash(i, 8)) * size;
+        move(x, y, glyph(i, 0, t), 1, kk > 0.92 ? (1 - kk) * 12 : 0);
+      }
+    } else if (c.way === RAIN_FALL || c.way === NIGHT_RAIN) {
+      for (let i = 0; i < c.nFrom; i++) {
+        const cc = c.from[i] % N, r = Math.floor(c.from[i] / N);
+        const g0 = Math.max(0, u * 1.6 - 0.2 * hash(cc, r, 3));
+        if (g0 < 1) move(cc * 8 + 4, r * 8 + 4 + g0 * g0 * 200, glyph(cc, r, t), 1 - g0, 0);
+      }
+      for (let i = 0; i < c.nTo; i++) {
+        const cc = c.to[i] % N, r = Math.floor(c.to[i] / N);
+        const f0 = (u - 0.45) * 2 - 0.3 * hash(cc, r, 4);
+        if (f0 > 0) move(cc * 8 + 4, r * 8 + 4, glyph(cc, r, t), 1, Math.max(0, 1 - f0 * 4));
+      }
+    } else {
+      const inFrom = new Set(c.from.subarray(0, c.nFrom)), inTo = new Set(c.to.subarray(0, c.nTo)), row = u * 34 - 2;
+      const cell = (k, was, will) => {
+        const cc = k % N, r = Math.floor(k / N), settled = r < row - 1, near = Math.abs(r - row) < 1.2;
+        const a = settled ? (will ? 1 : 0) : was || will ? 0.75 : 0;
+        if (a > 0) move(cc * 8 + 4, r * 8 + 4, glyph(cc, r, settled ? 0 : t * 3), a, near ? 1 : settled ? 0 : 0.25);
+      };
+      for (let i = 0; i < c.nFrom; i++) cell(c.from[i], true, inTo.has(c.from[i]));
+      for (let i = 0; i < c.nTo; i++) if (!inFrom.has(c.to[i])) cell(c.to[i], false, true);
+    }
   }
   return o;
 }

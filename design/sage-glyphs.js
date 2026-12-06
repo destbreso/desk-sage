@@ -136,5 +136,5 @@
     }
   }
 
-  window.SageGlyphs = { draw };
+  window.SageGlyphs = { draw, RAIN, hash, KANA };
 })();

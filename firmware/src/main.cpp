@@ -25,6 +25,9 @@
 // other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 // A double tap on the glass (two taps within 700 ms, each by the tap rule) takes either clock away, the same way.
+// When the time changes while it shows, only the places that change move, made of the same glyphs (sheet 27): each
+// minute as particles, rain or decode, never the same way twice running; on the hour the particles at their biggest,
+// from the colon out; at night (the green ink) the rain, slower and softer.
 //
 // Serial protocol (115200, newline-terminated), answered with "ok ..." or "err ...":
 //   s <mood>          head to a mood: idle working alert done waiting longhaul night ...
@@ -779,8 +782,12 @@ constexpr int IDLE_FIDGETS = 2;                  // played before the clock come
 static uint8_t clockLook = 2;                    // 0 a, 1 b, 2 c (seven segments, the default); Preferences "clock"
 static int clockSeq = -1;                        // the act it waits on: the dissolve on the way in, the form on the way out
 static uint32_t clockRainAt = 0, clockRain0 = 0, clockPhase = 0;    // the rain's time: started when, from what; the phase's first tick
-static clockface::Face* face = nullptr;          // in PSRAM, as is the frame it builds
+static clockface::Face* face = nullptr;          // in PSRAM, as are the frame it builds and the change under way
 static uint8_t* clockOut = nullptr;
+static clockface::Change* moving = nullptr;
+static int8_t shown[4] = {-2, -2, -2, -2}, changeFrom[4];  // the time last shown, and the one a change comes from
+static int shownLook = -1, lastWay = -1;
+static uint32_t changeAt = 0;                    // the rain's tick the change under way started at
 static bool clockReady() { return face && face->found > 0; }
 static uint32_t clockTick(uint32_t now) { return (clockRain0 + uint32_t(uint64_t(now - clockRainAt) * A.fps / 1000)) & ~1u; }
 static uint8_t clockIdleMin = 3;                 // idle this long, in minutes, and it comes on by itself; 0 never
@@ -875,9 +882,34 @@ static int clockNow(uint32_t now, int8_t chars[4], bool& colon) {
   colon = !known || ms < 500;                                        // it blinks with the seconds; with no time, it stays
   return 0x40000000 | int(((clockTick(now) << 1) | (colon ? 1 : 0)) & 0x3FFFFFFF);    // never a frame of the art's
 }
-static void drawClock(uint32_t now) {
-  int8_t chars[4]; bool colon;
+// Each pass: a change of the time starts when the time shown changes while the clock shows, in the same look, and ends
+// after its ticks. The way: at night the soft rain, on the hour the big particles, else one of the three, never the
+// same as the last (the hour's counts as particles, the night's as rain).
+static void clockChanging(uint32_t now) {
+  if (!moving || !clockCovers()) { if (moving) moving->way = -1; shownLook = -1; return; }
+  namespace cf = clockface;
+  int8_t chars[4], still[4]; bool colon;
   clockNow(now, chars, colon);
+  uint32_t te = clockTick(now);
+  if (clockState == CLOCK_SHOWING && shownLook == clockLook && memcmp(chars, shown, 4)) {
+    int way;
+    if (A.moodName[target] == "night") way = cf::NIGHT_RAIN;
+    else if (chars[2] == 0 && chars[3] == 0) way = cf::HOUR;
+    else {
+      int last = lastWay == cf::HOUR ? cf::PARTICLES : lastWay == cf::NIGHT_RAIN ? cf::RAIN_FALL : lastWay;
+      if (last < 0) way = random(3); else { way = random(2); if (way >= last) way++; }
+    }
+    memcpy(changeFrom, shown, 4);
+    if (cf::prepare(*moving, clockLook, way, changeFrom, chars, still)) { changeAt = te; lastWay = way; }
+  }
+  if (moving->way >= 0 && (clockState != CLOCK_SHOWING || te - changeAt >= uint32_t(cf::changeTicks(moving->way)))) moving->way = -1;
+  memcpy(shown, chars, 4); shownLook = clockLook;
+}
+static void drawClock(uint32_t now) {
+  int8_t chars[4], still[4]; bool colon;
+  clockNow(now, chars, colon);
+  bool changing = moving && moving->way >= 0;
+  if (changing) for (int p = 0; p < 4; p++) still[p] = changeFrom[p] != chars[p] ? clockface::NONE : chars[p];
   namespace cf = clockface;
   double tp = clockTick(now) - clockPhase, reveal = 1, rain = CLOCK_RAIN;
   int mode = cf::FULL;
@@ -886,8 +918,9 @@ static void drawClock(uint32_t now) {
   } else if (clockState == CLOCK_UNFORMING) {
     mode = cf::DISSOLVE; reveal = cf::q(1 - cf::ease(cf::seg(tp, 0, CLOCK_UNFORM_TICKS)), 0.02); rain = cf::q(0.25 + 0.65 * cf::seg(tp, 0, CLOCK_UNFORM_TICKS), 0.05);
   } else if (clockState == CLOCK_RETURNING) { mode = cf::DISSOLVE; reveal = 0; rain = 0.9; }
-  cf::read(*face, clockLook, chars, colon);
-  uint32_t n = cf::frame(*face, clockOut, mode, reveal, rain, A.moodName[target] == "night", clockTick(now));
+  cf::read(*face, clockLook, changing ? still : chars, colon);
+  double u = changing ? cf::clamp01(double(clockTick(now) - changeAt) / cf::changeTicks(moving->way)) : 0;
+  uint32_t n = cf::frame(*face, clockOut, mode, reveal, rain, A.moodName[target] == "night", clockTick(now), changing ? moving : nullptr, u);
   glyphs::draw((uint16_t*)fb.getBuffer(), A.srcs[0].atlas, clockOut, n);
   cv.anchored = false;
 }
@@ -1311,7 +1344,8 @@ void setup() {
   startDrawer();
   void* mem = heap_caps_malloc(sizeof(clockface::Face), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   clockOut = (uint8_t*)heap_caps_malloc(clockface::FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (mem && clockOut) { face = new (mem) clockface::Face(); clockface::learn(*face, A.srcs[0].atlas); }
+  void* mem2 = heap_caps_malloc(sizeof(clockface::Change), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (mem && clockOut && mem2) { face = new (mem) clockface::Face(); clockface::learn(*face, A.srcs[0].atlas); moving = new (mem2) clockface::Change(); }
   clockLoad();
   allocKept();
   Serial.printf("sage ready: %u moods, %u sequences, %u frames\n", A.nMoods, A.nSeqs, A.nFrames);
@@ -1386,6 +1420,7 @@ void loop() {
   autoBehaviour(now);
   idleClock(now);
   clockStep(now);
+  clockChanging(now);
   backlight(now);
 
   int32_t age = int32_t(now - seqStart);         // signed: something started after 'now' is age 0, not 49 days

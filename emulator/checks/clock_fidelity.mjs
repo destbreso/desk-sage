@@ -4,7 +4,8 @@
 // the firmware's own clock.h and glyphs.h built for the Mac (tools/clock_check.cpp): the glyph frames must be the same
 // bytes and the pictures the same pixels. With --browser, each is also drawn in Chrome by Sage's glyph engine reading
 // the time's picture (design/sage-clock.js, as sheet 25 was drawn) and compared with the bake's tolerance for a glyph
-// frame (tools/export_frames.py MAX_MEAN, MAX_FAR).
+// frame (tools/export_frames.py MAX_MEAN, MAX_FAR). Frames of the time changing (sheet 27) are drawn there by
+// SageClock.change, every way, a minute and an hour, through the change.
 //
 //   node emulator/checks/clock_fidelity.mjs [art.bin] [--browser]
 
@@ -15,7 +16,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { W, H, emptyAtlas, parseAtlas, draw } from '../glyphs.mjs';
 import { frameTable } from '../packed.mjs';
-import { newFace, learn, read, frame, FRAME_BYTES, FULL, FORM, DISSOLVE, DASH } from '../clock.mjs';
+import { newFace, newChange, learn, read, prepare, frame, FRAME_BYTES, FULL, FORM, DISSOLVE, DASH, PARTICLES, RAIN_FALL, DECODE, HOUR, NIGHT_RAIN } from '../clock.mjs';
 import { difference } from './glyph_fidelity.mjs';
 import { MAX_MEAN, MAX_FAR } from './vec_fidelity.mjs';
 
@@ -37,7 +38,7 @@ export function artAtlas(file) {
   return { bytes: buf.subarray(T.atlas, T.offsets), atlas: a };
 }
 
-// the frames checked: [look, four places, colon, mode, reveal, rain, green ink, t]
+// the frames checked: [look, four places, colon, mode, reveal, rain, green ink, t, the way it changes, from, u]
 export function cases() {
   const times = [[1, 4, 2, 7], [0, 9, 0, 5], [2, 3, 5, 8], [1, 2, 3, 4], [0, 0, 0, 0], [1, 1, 1, 1], [DASH, DASH, DASH, DASH]];
   const out = [];
@@ -47,32 +48,41 @@ export function cases() {
     for (const reveal of [0, 0.1, 0.24, 0.5, 0.76, 0.9, 1]) out.push([look, chars, 1, FORM, reveal, 0.6, 0, t0 + 10], [look, chars, 1, DISSOLVE, reveal, 0.6, 0, t0 + 12]);
   }
   for (const t of [0, 2, 1000000, 4294967294]) out.push([2, [1, 4, 2, 7], 1, FULL, 1, 0.9, 0, t]);
+  // the time changing (sheet 27): every way, a minute and an hour, through the change
+  for (const look of [2, 0]) for (const [way, from, to] of [[PARTICLES, [1, 4, 2, 9], [1, 4, 3, 0]], [RAIN_FALL, [1, 4, 2, 9], [1, 4, 3, 0]], [DECODE, [1, 4, 2, 9], [1, 4, 3, 0]],
+    [HOUR, [1, 3, 5, 9], [1, 4, 0, 0]], [NIGHT_RAIN, [2, 3, 5, 8], [2, 3, 5, 9]], [DECODE, [DASH, DASH, DASH, DASH], [0, 9, 0, 5]]])
+    for (const u of [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1]) out.push([look, to, 1, FULL, 1, 0.25, way === NIGHT_RAIN ? 1 : 0, 400 + 20 * u, way, from, u]);
   return out;
 }
 
 const CH = '0123456789-';
 const designChars = chars => chars.map(c => c < 0 ? ' ' : CH[c]);
+const NO_CHANGE = [-1, [-1, -1, -1, -1], 0];
 
 export function compare(file = join(ROOT, 'firmware', 'data', 'sage.bin'), exe = buildClockCheck()) {
   const { bytes, atlas } = artAtlas(file), list = cases();
   const feed = [Buffer.alloc(4)]; feed[0].writeUInt32LE(bytes.length); feed.push(Buffer.from(bytes));
-  for (const [look, chars, colon, mode, reveal, rain, green, t] of list) {
-    const b = Buffer.alloc(4 * 8 + 8 * 3);
+  for (const [look, chars, colon, mode, reveal, rain, green, t, ...change] of list) {
+    const [way, from, u] = change.length ? change : NO_CHANGE;
+    const b = Buffer.alloc(4 * 8 + 8 * 3 + 4 * 5 + 8);
     let o = b.writeInt32LE(look, 0);
     for (const c of chars) o = b.writeInt32LE(c, o);
     o = b.writeInt32LE(colon, o); o = b.writeInt32LE(mode, o); o = b.writeDoubleLE(reveal, o); o = b.writeDoubleLE(rain, o);
-    o = b.writeInt32LE(green, o); b.writeDoubleLE(t, o);
+    o = b.writeInt32LE(green, o); o = b.writeDoubleLE(t, o);
+    o = b.writeInt32LE(way, o); for (const c of from) o = b.writeInt32LE(c, o); b.writeDoubleLE(u, o);
     feed.push(b);
   }
   const res = execFileSync(exe, { input: Buffer.concat(feed), maxBuffer: 1 << 28 });
   const nl = res.indexOf(10), found = +res.subarray(0, nl).toString().split(' ')[1];
-  const face = newFace(), out = new Uint8Array(FRAME_BYTES), fb = new Uint16Array(W * H);
+  const face = newFace(), moving = newChange(), out = new Uint8Array(FRAME_BYTES), fb = new Uint16Array(W * H);
   const emuFound = learn(face, atlas);
   let p = nl + 1, sameBytes = 0, samePixels = 0, glyphsMost = 0;
   const differ = [], frames = [];
-  for (const [i, [look, chars, colon, mode, reveal, rain, green, t]] of list.entries()) {
-    read(face, look, chars, !!colon);
-    const n = frame(face, out, mode, reveal, rain, !!green, t);
+  for (const [i, [look, chars, colon, mode, reveal, rain, green, t, ...change]] of list.entries()) {
+    const [way, from, u] = change.length ? change : NO_CHANGE;
+    const still = way >= 0 ? prepare(moving, look, way, from, chars) : null;
+    read(face, look, still || chars, !!colon);
+    const n = frame(face, out, mode, reveal, rain, !!green, t, still ? moving : null, u);
     draw(fb, atlas, out, 0, n);
     const len = res.readUInt32LE(p); p += 4;
     const theirs = res.subarray(p, p + len); p += len;
@@ -82,7 +92,7 @@ export function compare(file = join(ROOT, 'firmware', 'data', 'sage.bin'), exe =
     for (let j = 0; j < W * H && okPx; j++) okPx = px[j] === fb[j];
     sameBytes += okBytes; samePixels += okPx; glyphsMost = Math.max(glyphsMost, (n - 2) / 7);
     if (!okBytes || !okPx) differ.push(i);
-    frames.push({ look, chars, colon, mode, reveal, rain, green, t, pixels: fb.slice() });
+    frames.push({ look, chars, colon, mode, reveal, rain, green, t, way, from, u, pixels: fb.slice() });
   }
   return { frames: list.length, found, emulatorFound: emuFound, sameBytes, samePixels, glyphsMost, differ, list: frames };
 }
@@ -98,8 +108,10 @@ async function inBrowser(frames) {
     const rows = [];
     for (const f of frames) {
       const glyph = { mode: ['full', 'form', 'dissolve'][f.mode], reveal: f.reveal, rain: f.rain, colon: !!f.colon, ...(f.green ? { ink: 'green' } : {}) };
+      const draw = f.way >= 0 ? `SageClock.change(x, ${JSON.stringify('abc'[f.look])}, ${JSON.stringify(designChars(f.from))}, ${JSON.stringify(designChars(f.chars))}, ${f.way}, ${f.u}, ${JSON.stringify(glyph)}, ${f.t})`
+        : `SageClock.frame(x, ${JSON.stringify('abc'[f.look])}, ${JSON.stringify(designChars(f.chars))}, ${JSON.stringify(glyph)}, ${f.t})`;
       const b64 = await b.ev(`(() => { const c = document.createElement('canvas'); c.width = c.height = 240; const x = c.getContext('2d');
-        SageClock.frame(x, ${JSON.stringify('abc'[f.look])}, ${JSON.stringify(designChars(f.chars))}, ${JSON.stringify(glyph)}, ${f.t});
+        ${draw};
         const d = x.getImageData(0, 0, 240, 240).data; let s = ''; for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192)); return btoa(s); })()`);
       rows.push(difference(f.pixels, Buffer.from(b64, 'base64')));
     }
