@@ -79,7 +79,7 @@ const ROWS = [];
 function row(name, act, ms, cells) { ROWS.push({ name, act, ms, cells }); }
 const each = (cols, spec) => Object.fromEntries(cols.map(c => [c, spec]));
 
-const MOVED = (g) => new RegExp(`^moved ${g.replace('.', '\\.')}\\d$`);
+const MOVED = (g) => new RegExp(`^moved ${g.replace('.', '\\.')}\\d+$`);
 
 // one tap
 row('a tap', m => tapAt(m), 400, {
@@ -110,6 +110,22 @@ row('three taps', m => tapAt(m, 250, 250), 400, {
   'the clock by itself': { said: ['clock off', 'taps 3'], then: clockIs('unforming') },
   'the clock coming': { said: ['clock off', 'taps 3'], then: m => assert.equal(st(m).clockFace.on, false) },
   'the clock going': { said: ['taps 3'], then: m => assert.equal(st(m).clockFace.on, false) },
+});
+// a hard knock that rattles the cube (the demo's Knock): a tap, as a click is, never a move
+row('a hard knock', gesture('knock'), 600, {
+  ...each(SAGE_ONLINE, { said: ['tap'] }),
+  'offline': { said: ['tap'], then: playing(/^tap_/) },
+  'offline, asleep at night': { said: ['tap'], then: targetIs('idle') },
+  'the clock by hand': { said: [], then: clockIs('showing') },
+  'the clock by itself': { said: ['clock off'], then: clockIs('unforming') },
+  'the clock coming': { said: [], then: clockIs('leaving', 'forming') },
+  'the clock going': { said: [], then: clockIs('unforming', 'returning', 'off') },
+});
+// a nudge: a move, out and back told once
+row('a nudge', gesture('nudge'), 3000, {
+  ...each([...SAGE_ONLINE, 'offline', 'the clock by hand', 'the clock coming', 'the clock going'], { said: [MOVED('0.')] }),
+  'offline, asleep at night': { said: [MOVED('0.')], then: m => assert.ok(m.b.wokenAt > 0 && st(m).target === 'idle', `woken (${st(m).playing})`) },
+  'the clock by itself': { said: [MOVED('0.'), 'clock off'], then: clockIs('unforming', 'returning', 'off') },
 });
 // moves: told as moves; Sage's body answers while Sage shows; on its own the board wakes, crosser the harder
 function moveRow(name, g, asleepAct, gestureName, ms) {

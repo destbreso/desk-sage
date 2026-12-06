@@ -19,9 +19,17 @@ constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
 // 60 to 135 degrees, back to within 30 of where it started, no more turning in all than out and back plus 40 (one
 // twist, not a wiggle), then still for 0.8 s, so a hand that stops a moment at the quarter is still one twist. A spin
 // goes one way and never comes back, and a quarter turn left turned does not come back either.
-constexpr float TWIST_DPS = 30, TWIST_MIN = 60, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40;
+constexpr float TWIST_DPS = 30, TWIST_MIN = 40, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40;   // 40: the author's first twist went out 53
 constexpr uint32_t TWIST_STILL_MS = 800;
 constexpr float TURN_REPORT_MIN = 15;   // a turn that went out this far is reported when it closes, to read a hand by
+// A jolt: a burst of moving (over 0.1 g, or a turn over 30 degrees a second), classified once it has been quiet for
+// JOLT_QUIET_MS. A knock is short and leaves the cube standing as it stood, however hard it rattled: over the
+// threshold under KNOCK_MS, up within KNOCK_TILT degrees, turned under KNOCK_TURN. A hand that moves the cube takes
+// longer (the demo's slide is over 0.1 g for about 200 ms with its stop, its nudge as long) or leaves it tilted or
+// turned. On the board a knock on the Mac mini's aluminium rattled for 100 ms and more, and was taken for a move.
+constexpr uint32_t JOLT_QUIET_MS = 100, KNOCK_MS = 150;
+constexpr float KNOCK_TILT = 4, KNOCK_TURN = 5;
+enum JoltAs : uint8_t { JOLT_IGNORED = 0, JOLT_TAP = 1, JOLT_MOVE = 2 };
 
 struct Motion {
   // Which way is up, in the sensor's axes (at rest the accelerometer reads 1 g upward): carried through a move by the
@@ -62,6 +70,12 @@ struct Motion {
   // the strongest move during it (g), and whether a shake, a spin or a twist was said as it closed
   bool turnPending = false; float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0; uint32_t turnMs = 0;
   bool turnShook = false, turnSpun = false, turnTwist = false;
+  // every jolt, classified (main.cpp says it under "M 1"): its peak move (g), how long it was over the threshold, how
+  // far up moved (degrees) and how far it turned; and a knock, with when it began, for the taps. A move made only of
+  // knocks is never told as moved. tapG: the weakest knock that is a tap (main.cpp keeps it with the tap threshold).
+  bool joltPending = false; float joltPeak = 0, joltTilt = 0, joltTurn = 0; uint32_t joltMs = 0; uint8_t joltAs = 0;
+  bool knockPending = false; uint32_t knockAt = 0;
+  float tapG = 0.15f;
   // For taps: whether it shakes, and whether it was at rest until this sample (read before this sample, which carries
   // a tap's own jolt): one being held, tilted or slid jolts too, and is not tapped.
   bool shaking = false, calm = true;
@@ -129,7 +143,24 @@ struct Motion {
     if (shakeStart && ms - shakeStart >= 3000 && !shakeSaid) { shakeSecs = 3; shakePending = true; shakeSaid = true; }
     if (shakePending) moveShook = true;
     float strength = fmaxf(linMag, spin / 300);
-    if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; moveSpin = 0; } if (strength > movePeak) movePeak = strength; }
+    if (strength > 0.1f) { lastMove = ms; if (!moveStart) { moveStart = ms; movePeak = 0; moveShook = false; moveSpin = 0; moveReal = false; } if (strength > movePeak) movePeak = strength; }
+    // a jolt: the burst followed, then classified once quiet
+    if (strength > 0.1f) {
+      if (!brStart) { brStart = ms; brPeak = 0; brTurn = 0; bux = dx; buy = dy; buz = dz; }
+      brLast = ms;
+      if (linMag > brPeak) brPeak = linMag;
+    }
+    if (brStart) {
+      brTurn += yawRate * dt;
+      if (ms - brLast >= JOLT_QUIET_MS) {
+        float dot = bux * dx + buy * dy + buz * dz, tilt = acosf(dot > 1 ? 1 : dot) * 57.29578f;
+        uint32_t lasted = brLast - brStart;
+        uint8_t as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || fabsf(brTurn) > KNOCK_TURN ? JOLT_MOVE : brPeak >= tapG ? JOLT_TAP : JOLT_IGNORED;
+        if (as == JOLT_TAP) { knockPending = true; knockAt = brStart; } else moveReal = true;
+        joltPending = true; joltPeak = brPeak; joltMs = lasted; joltTilt = tilt; joltTurn = brTurn; joltAs = as;
+        brStart = 0;
+      }
+    }
     if (moveStart) moveSpin += fabsf(yawRate) * dt;
     if (fabsf(yawRate) > 60) { spinSum += fabsf(yawRate) * dt; lastSpin = ms; }
     else if (spinSum > 0 && ms - lastSpin > 300) spinSum = fmaxf(0, spinSum - 60 * dt);
@@ -137,7 +168,7 @@ struct Motion {
     spinSoFar = spinSum;
     if (moveStart && ms - lastMove > 500) {
       // a move that turned it a twist's worth or more is the turn's (a twist or a spin), not a move of its own
-      if (lastMove - moveStart >= 100 && !moveShook && moveSpin < TWIST_MIN) { movedPeak = movePeak; movedPending = true; }
+      if (lastMove - moveStart >= 100 && !moveShook && moveSpin < TWIST_MIN && moveReal) { movedPeak = movePeak; movedPending = true; }
       moveStart = 0;
     }
     // a twist: open from the first sample turning faster than TWIST_DPS, summing the turn every sample (where it is
@@ -180,6 +211,8 @@ struct Motion {
   uint32_t lastSpin = 0;
   uint32_t twStart = 0, twStir = 0; float twNet = 0, twPeak = 0, twAll = 0;   // a twist under way: since, last moved, how far
   float twFast = 0, twMoved = 0;                                  // and its fastest turn and strongest move
+  uint32_t brStart = 0, brLast = 0; float brPeak = 0, brTurn = 0, bux = 0, buy = 0, buz = 1;   // a jolt: since, last over, peak, turn, up before
+  bool moveReal = false;                                          // the move had a jolt that was no knock
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
 };

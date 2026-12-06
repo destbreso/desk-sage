@@ -39,7 +39,8 @@ export function stream() {
 // everything reported this sample, as tools/motion_check.cpp prints it
 const said = m => [m.shakePending && `shake:${m.shakeSecs.toFixed(1)}`, m.spunPending && `spun:${m.spunTurns.toFixed(1)}`, m.movedPending && `moved:${m.movedPeak.toFixed(2)}`,
   m.twistPending && `twist:${m.twistDeg.toFixed(0)}`,
-  m.turnPending && `turn:${[m.turnOut, m.turnNet, m.turnAll].map(v => v.toFixed(0)).join(',')},${m.turnMs},${m.turnPeak.toFixed(0)},${m.turnMoved.toFixed(2)},${+m.turnShook}${+m.turnSpun}${+m.turnTwist}`]
+  m.turnPending && `turn:${[m.turnOut, m.turnNet, m.turnAll].map(v => v.toFixed(0)).join(',')},${m.turnMs},${m.turnPeak.toFixed(0)},${m.turnMoved.toFixed(2)},${+m.turnShook}${+m.turnSpun}${+m.turnTwist}`,
+  m.joltPending && `jolt:${m.joltPeak.toFixed(2)},${m.joltMs},${m.joltTilt.toFixed(0)},${m.joltTurn.toFixed(0)},${m.joltAs}`, m.knockPending && `knock:${m.knockAt}`]
   .filter(Boolean).join('|') || '-';
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -49,7 +50,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (let i = 0; i < lines.length; i++) {
     const [ms, dt, x, y, z, gx, gy, gz] = lines[i].split(' ').map(Number);
     m.step(x, y, z, gx, gy, gz, dt, ms);
-    const e = said(m); m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = false;
+    const e = said(m); m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = m.joltPending = m.knockPending = false;
     const b = board[i].split(' '), bv = b.slice(1, 13).map(Number);
     if (e !== '-') emuSaid.push(`${ms} ${e}`);
     if (b[14] !== '-') boardSaid.push(`${b[0]} ${b[14]}`);

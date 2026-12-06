@@ -25,8 +25,10 @@ int main() {
                m.turnShook, m.turnSpun, m.turnTwist);
       add(one);
     }
+    if (m.joltPending) { snprintf(one, sizeof one, "jolt:%.2f,%u,%.0f,%.0f,%d", m.joltPeak, (unsigned)m.joltMs, m.joltTilt, m.joltTurn, m.joltAs); add(one); }
+    if (m.knockPending) { snprintf(one, sizeof one, "knock:%u", (unsigned)m.knockAt); add(one); }
     if (!*said) strcpy(said, "-");
-    m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = false;
+    m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = m.joltPending = m.knockPending = false;
     printf("%u %.5f %.5f %.5f %.4f %.3f %.4f %.4f %.3f %.4f %.3f %.3f %d %d %s\n", ms, m.upX, m.upY, m.upZ, m.lean, m.leanRate,
            m.slide, m.pitch, m.pitchRate, m.turn, m.turnRate, m.spinSoFar, m.shaking ? 1 : 0, m.calm ? 1 : 0, said);
   }

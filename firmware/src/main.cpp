@@ -46,10 +46,11 @@
 //   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
-//   M <0|1>           turns, to read a hand by: with 1, every turn on the desk it followed that went out 15 degrees or
-//                     more is reported as it closes, "turn out=<farthest, signed> net=<where it ended> all=<turned in
-//                     all> ms=<how long> peak=<fastest, degrees a second> moved=<strongest move, g> shook=<0|1>
-//                     spun=<0|1> twist=<0|1>" (motion.h)
+//   M <0|1>           turns and jolts, to read a hand by: with 1, every turn on the desk it followed that went out 15
+//                     degrees or more is reported as it closes, "turn out=<farthest, signed> net=<where it ended>
+//                     all=<turned in all> ms=<how long> peak=<fastest, degrees a second> moved=<strongest move, g>
+//                     shook=<0|1> spun=<0|1> twist=<0|1>", and every jolt as it settles, "jolt g=<peak> ms=<over the
+//                     threshold> tilt=<up moved, degrees> turn=<degrees> as=<tap|move|ignored>" (motion.h)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
 //   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
@@ -643,13 +644,26 @@ static motion::Motion mo;
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
 static volatile bool shakePending = false, movedPending = false, spunPending = false, twistPending = false;
-static volatile bool doublePending = false, triplePending = false, turnPending = false;
+static volatile bool doublePending = false, triplePending = false, turnPending = false, joltPending = false;
+static volatile float joltPeak = 0, joltTilt = 0, joltTurn = 0; static volatile uint32_t joltMs = 0; static volatile uint8_t joltAs = 0;
 static volatile float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0;
 static volatile uint32_t turnMs = 0; static volatile uint8_t turnFlags = 0;   // shook, spun, twist: bits 2, 1, 0
 static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
-  uint32_t lastKnock = 0; int knocks = 0;          // the run of knocks: the last one, and how many
+  uint32_t lastKnock = 0, lastInstant = 0; int knocks = 0;   // the run of knocks: the last, the last by the tap rule, how many
+  // a knock at t: in the run (each 100 to 700 ms after the last: the second is a double tap, the third a triple), and a
+  // tap unless under 600 ms after one (one tap's ringing) or the third (the clock's, never a tap of its own)
+  auto knock = [&](uint32_t t) {
+    bool third = false;
+    if (!lastKnock || t - lastKnock >= KNOCK_MIN_MS) {
+      knocks = lastKnock && t - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
+      lastKnock = t;
+      if (knocks == 2) doublePending = true;
+      if (knocks == 3) { triplePending = true; third = true; }
+    }
+    if (!third && t - lastTap > 600) { lastTap = t; tapCount++; tapPending = true; }
+  };
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
@@ -657,6 +671,7 @@ static void imuTask(void*) {
       float gx = int16_t(b[6] | b[7] << 8) / 32.f, gy = int16_t(b[8] | b[9] << 8) / 32.f, gz = int16_t(b[10] | b[11] << 8) / 32.f;
       float mag = sqrtf(x * x + y * y + z * z), jolt = fabsf(mag - avg);
       uint32_t t = micros(); float dt = (t - lastT) * 1e-6f; lastT = t; if (dt > 0.05f) dt = 0.05f;
+      mo.tapG = tapThreshold;
       mo.step(x, y, z, gx, gy, gz, dt, millis());
       upX = mo.upX; upY = mo.upY; upZ = mo.upZ; linX = mo.linX; linY = mo.linY; linZ = mo.linZ; spin = mo.spin;
       lean = mo.lean; leanRate = mo.leanRate; slide = mo.slide; pitch = mo.pitch; pitchRate = mo.pitchRate;
@@ -672,18 +687,14 @@ static void imuTask(void*) {
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
-      if (jolt > tapThreshold && !mo.shaking && mo.calm) {
-        // knocks in a run, each by the tap rule and 100 to 700 ms after the last: the second is a double tap, the third
-        // a triple. A knock under 600 ms after a tap is not a tap of its own (the gap keeps one tap's ringing from
-        // counting twice), so the first is answered at once and the run adds to it.
-        bool third = false;                        // the third knock is the clock's, never a tap of its own
-        if (!lastKnock || now - lastKnock >= KNOCK_MIN_MS) {
-          knocks = lastKnock && now - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
-          lastKnock = now;
-          if (knocks == 2) doublePending = true;
-          if (knocks == 3) { triplePending = true; third = true; }
-        }
-        if (!third && now - lastTap > 600) { lastTap = now; tapCount++; tapPending = true; }
+      // the tap rule: a jolt over the threshold on a calm cube, not shaking, is a knock at once (Sage answers it with no
+      // wait); a knock motion.h finds once its jolt has settled (short, the cube standing as it stood, however hard it
+      // rattled) that the rule refused is a knock all the same, from when it began
+      if (jolt > tapThreshold && !mo.shaking && mo.calm) { lastInstant = now; knock(now); }
+      if (mo.knockPending) { mo.knockPending = false; if (!lastInstant || int32_t(lastInstant - (mo.knockAt - 20)) < 0) knock(mo.knockAt); }
+      if (mo.joltPending) {
+        joltPeak = mo.joltPeak; joltMs = mo.joltMs; joltTilt = mo.joltTilt; joltTurn = mo.joltTurn; joltAs = mo.joltAs;
+        joltPending = true; mo.joltPending = false;
       }
     }
     vTaskDelay(pdMS_TO_TICKS(1));
@@ -1395,6 +1406,11 @@ void loop() {
     if (clockWant) {                               // a double tap takes the clock away, however it came on
       clockWant = false; idleSince = millis(); idleFidgets = 0; say("clock off");
     }
+  }
+  if (joltPending) {
+    joltPending = false;
+    static const char* AS[] = {"ignored", "tap", "move"};
+    if (turnLog) say("jolt g=%.2f ms=%lu tilt=%.0f turn=%.0f as=%s", (float)joltPeak, (unsigned long)joltMs, (float)joltTilt, (float)joltTurn, AS[joltAs % 3]);
   }
   if (turnPending) {
     turnPending = false;

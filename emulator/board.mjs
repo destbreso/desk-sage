@@ -90,6 +90,7 @@ export class Board {
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
     this.twistPending = false; this.twistDeg = 0;
     this.doublePending = false; this.triplePending = false; this.lastKnock = 0; this.knocks = 0;   // the run of knocks
+    this.avg = 1; this.lastInstant = 0; this.joltPending = false; this.joltReport = null;            // imuTask's jolt, and the jolts classified
     this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
@@ -376,27 +377,31 @@ export class Board {
   }
 
   // ---------- imuTask(): one accelerometer reading, as its jolt in g ----------
-  sample(jolt) {
-    const now = this.millis();
-    if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
-    if (jolt > this.tapThreshold && !this.mo.shaking && this.mo.calm) {
-      // knocks in a run, each by the tap rule and 100 to 700 ms after the last: the second a double tap, the third a
-      // triple; under 600 ms after a tap a knock is not a tap of its own
-      let third = false;                                       // the third knock is the clock's, never a tap of its own
-      if (!this.lastKnock || now - this.lastKnock >= KNOCK_MIN_MS) {
-        this.knocks = this.lastKnock && now - this.lastKnock <= KNOCK_GAP_MS ? this.knocks + 1 : 1;
-        this.lastKnock = now;
-        if (this.knocks === 2) this.doublePending = true;
-        if (this.knocks === 3) { this.triplePending = true; third = true; }
-      }
-      if (!third && now - this.lastTap > TAP_GAP_MS) { this.lastTap = now; this.tapCount++; this.tapPending = true; }
+  // knock(): a knock at t, in the run of knocks (each 100 to 700 ms after the last: the second a double tap, the third
+  // a triple) and as a tap (under 600 ms after a tap a knock is not a tap of its own; the third is the clock's)
+  knock(t) {
+    let third = false;
+    if (!this.lastKnock || t - this.lastKnock >= KNOCK_MIN_MS) {
+      this.knocks = this.lastKnock && t - this.lastKnock <= KNOCK_GAP_MS ? this.knocks + 1 : 1;
+      this.lastKnock = t;
+      if (this.knocks === 2) this.doublePending = true;
+      if (this.knocks === 3) { this.triplePending = true; third = true; }
     }
+    if (!third && t - this.lastTap > TAP_GAP_MS) { this.lastTap = t; this.tapCount++; this.tapPending = true; }
+  }
+  // sample(): one jolt by the tap rule (over the threshold, the cube calm, not shaking): a knock at once. A click on
+  // the page comes here with no motion; the hand's samples come through feelTo.
+  sample(jolt, now = this.millis()) {
+    if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
+    if (jolt > this.tapThreshold && !this.mo.shaking && this.mo.calm) { this.lastInstant = now; this.knock(now); }
   }
   // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
   feelTo(now) {
     if (this.imuAt < 0 || now - this.imuAt > 2000) this.imuAt = Math.max(0, now - 2000);
     for (let t = this.imuAt + 1; t <= now; t++) {
       const r = this.feel ? this.feel(t) : AT_REST;
+      const mag = Math.sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), jolt = Math.abs(mag - this.avg);
+      this.mo.tapG = this.tapThreshold;
       this.mo.step(r[0], r[1], r[2], r[3], r[4], r[5], 0.001, t);
       if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
       if (this.mo.movedPending) { this.movedPeak = this.mo.movedPeak; this.movedPending = true; this.mo.movedPending = false; }
@@ -407,6 +412,15 @@ export class Board {
         this.turnReport = { out: m.turnOut, net: m.turnNet, all: m.turnAll, ms: m.turnMs, peak: m.turnPeak, moved: m.turnMoved, shook: m.turnShook, spun: m.turnSpun, twist: m.turnTwist };
         this.turnPending = true; m.turnPending = false;
       }
+      if (this.mo.joltPending) {
+        const m = this.mo;
+        this.joltReport = { g: m.joltPeak, ms: m.joltMs, tilt: m.joltTilt, turn: m.joltTurn, as: ['ignored', 'tap', 'move'][m.joltAs] };
+        this.joltPending = true; m.joltPending = false;
+      }
+      this.avg += (mag - this.avg) * 0.008;
+      this.sample(jolt, t);
+      // a knock the tap rule refused (the cube still rattling, or shaking a moment): a tap all the same, from its start
+      if (this.mo.knockPending) { this.mo.knockPending = false; if (!(this.lastInstant && this.lastInstant >= this.mo.knockAt - 20)) this.knock(this.mo.knockAt); }
     }
     this.imuAt = now;
   }
@@ -817,6 +831,11 @@ export class Board {
       if (this.clockWant) {                                    // a double tap takes the clock away, however it came on
         this.clockWant = false; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock off');
       }
+    }
+    if (this.joltPending) {
+      this.joltPending = false;
+      const r = this.joltReport;
+      if (this.turnLog) this.say(`jolt g=${r.g.toFixed(2)} ms=${r.ms} tilt=${r.tilt.toFixed(0)} turn=${r.turn.toFixed(0)} as=${r.as}`);
     }
     if (this.turnPending) {
       this.turnPending = false;

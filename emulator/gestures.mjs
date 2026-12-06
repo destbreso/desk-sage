@@ -18,6 +18,12 @@ const ease = u => u <= 0 ? 0 : u >= 1 ? 1 : (1 - Math.cos(Math.PI * u)) / 2;
 // a twist by hand, as a knob is turned and springs back: a quarter out in 0.75 s and back in 0.75 s (at most 188 degrees
 // a second, under the 200 a shake counts), the hand trembling until it lets go, the cube facing you again
 const TWIST_S = 0.75;
+// a knock that rattles the cube on a metal desk: 0.4 mm at 40 Hz dying away in 35 ms, about 2.5 g at first, over 0.1 g
+// for some 110 ms, the cube where it was
+const rattle = t => 0.4 * Math.exp(-t / 0.035) * Math.sin(2 * Math.PI * 40 * t);
+// a nudge by hand: 30 mm in 0.3 s, as fast up as down (0.14 g all the way), held 0.5 s, and back the same way
+const push = (u, d = 30) => u <= 0 ? 0 : u >= 1 ? d : u < 0.5 ? 2 * d * u * u : d - 2 * d * (1 - u) * (1 - u);
+const nudgeX = t => t < 0.3 ? push(t / 0.3) : t < 0.8 ? 30 : push(1 - (t - 0.8) / 0.3);
 // out over `rise` seconds, held, and back over `rise`
 const outAndBack = (t, rise, hold) => t < rise ? ease(t / rise) : t < rise + hold ? 1 : ease(1 - (t - rise - hold) / rise);
 
@@ -32,9 +38,11 @@ export const GESTURES = {
   slide: { label: 'Slide', did: 'slid it and stopped it, and back', seconds: 3.2, pose: t => ({ x: -slideX(t) }) },
   shake: { label: 'Shake', did: 'shook it', seconds: 1.8, pose: t => ({ x: shakeX(t, 1.6) }) },
   'shake-long': { label: 'Shake 3 s', did: 'shook it for 3 seconds', seconds: 3.6, pose: t => ({ x: shakeX(t, 3.4) }) },
-  spin: { label: 'Spin', did: 'spun it round on the desk', seconds: 3.6, pose: t => ({ ry: spinDeg(t), x: tremble(t, 3.2), z: tremble(t + 0.37, 3.2), pivot: [0, 0, 0] }) },
+  spin: { label: 'Spin', did: 'spun it round on the desk', seconds: 3.6, pose: t => ({ ry: spinDeg(t), x: tremble(t, 3.2), z: tremble(t, 3.2, 0.37), pivot: [0, 0, 0] }) },
+  knock: { label: 'Knock', did: 'knocked hard on the glass, and the cube rattled', seconds: 0.4, pose: t => ({ x: rattle(t) }) },
+  nudge: { label: 'Nudge', did: 'nudged it a little, and back', seconds: 1.4, pose: t => ({ x: -nudgeX(t) }) },
   twist: { label: 'Twist', did: 'twisted it a quarter and back, and let go', seconds: 2 * TWIST_S + 1.3,
-    pose: t => ({ ry: 90 * (t < TWIST_S ? ease(t / TWIST_S) : 1 - ease(t / TWIST_S - 1)), x: tremble(t, 2 * TWIST_S), z: tremble(t + 0.37, 2 * TWIST_S), pivot: [0, 0, 0] }) },
+    pose: t => ({ ry: 90 * (t < TWIST_S ? ease(t / TWIST_S) : 1 - ease(t / TWIST_S - 1)), x: tremble(t, 2 * TWIST_S), z: tremble(t, 2 * TWIST_S, 0.37), pivot: [0, 0, 0] }) },
 };
 
 // A push to your left (the coin is on the right) and a hard stop, a pause, and back the same way: its speed rises over 0.15 s to 220 mm/s and
@@ -49,16 +57,17 @@ const pushAt = t => PUSH[Math.min(PUSH.length - 1, Math.max(0, Math.round(t * HZ
 const slideX = t => t < 1.6 ? pushAt(t) : PUSH[PUSH.length - 1] - pushAt(t - 1.6);
 // side to side 6 mm at 6 Hz, coming in and dying away over 0.15 s
 const shakeX = (t, len) => t >= len ? 0 : 6 * Math.sin(2 * Math.PI * 6 * t) * Math.min(1, t / 0.15, (len - t) / 0.15);
-// Spun by hand: four pushes of 0.8 s, each rising to 190 degrees a second and dying away (under the 200 a shake needs),
-// about a turn in all. The hand trembles a little meanwhile: a perfectly smooth spin leaves the accelerometer still,
+// Spun by hand: four pushes of 0.8 s, each rising to 177 degrees a second and dying away (under the 200 a shake needs),
+// a whole turn in all, so the device ends where it began and never snaps back. The hand trembles a little meanwhile: a perfectly smooth spin leaves the accelerometer still,
 // and the board takes a still accelerometer for rest and learns the spin away as its gyroscope's bias.
-const PUSHES = 4, PUSH_S = 0.8, PEAK_DPS = 190;
+const PUSHES = 4, PUSH_S = 0.8, PEAK_DPS = 360 * Math.PI / (2 * PUSH_S * PUSHES);
 const spinDeg = t => {
   const u = Math.min(t, PUSHES * PUSH_S), k = Math.floor(u / PUSH_S), r = u - k * PUSH_S;
   const per = PEAK_DPS * 2 * PUSH_S / Math.PI;               // degrees a push covers
   return k * per + PEAK_DPS * PUSH_S / Math.PI * (1 - Math.cos(Math.PI * r / PUSH_S));
 };
-const tremble = (t, len) => t >= len ? 0 : 0.15 * Math.sin(2 * Math.PI * 9 * t) * Math.min(1, t / 0.1, (len - t) / 0.1);
+// (the z axis a little out of step with x, and both coming in from nothing: a tremble that starts mid-swing is a jolt)
+const tremble = (t, len, lag = 0) => t >= len ? 0 : 0.15 * Math.sin(2 * Math.PI * 9 * (t + lag)) * Math.min(1, t / 0.1, (len - t) / 0.1);
 
 // ---------- the pose as a rotation and a translation ----------
 const rad = Math.PI / 180;
@@ -177,7 +186,7 @@ export class Hand {
   // its pose from the hand: tilted, it rests on the edge it tilts toward
   held_pose() {
     const { rx, rz, ry } = this.p, s = this.t / HZ, k = this.tk;
-    const x = this.p.x + k * tremble(s, Infinity), z = this.p.z + k * tremble(s + 0.37, Infinity);
+    const x = this.p.x + k * tremble(s, Infinity), z = this.p.z + k * tremble(s, Infinity, 0.37);
     return { rx, rz, ry, x, z, pivot: [rz > 0 ? -HALF_W : rz < 0 ? HALF_W : 0, 0, rx > 0 ? HALF_D : rx < 0 ? -HALF_D : 0] };
   }
   handAt(ms) {

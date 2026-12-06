@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Board, BL_NIGHT } from '../board.mjs';
 import { inflate } from '../inflate-node.mjs';
-import { Hand } from '../gestures.mjs';
+import { Hand, reading } from '../gestures.mjs';
 import * as clockface from '../clock.mjs';
 import { compare } from '../checks/clock_fidelity.mjs';
 
@@ -410,6 +410,43 @@ describe('reading a hand (M) and the double tap', () => {
     m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(2000);
     assert.deepEqual(m.said, ['tap']);
     assert.equal(m.state(), 'off');
+  });
+});
+
+describe('hard knocks (on the board, they rattle the cube)', () => {
+  // knocks that rattle the cube, as the demo's Knock (0.4 mm at 40 Hz, dying in 35 ms), at these ms from now
+  const rattle = t => t < 0 ? 0 : 0.4 * Math.exp(-t / 0.035) * Math.sin(2 * Math.PI * 40 * t);
+  const knocks = (m, ...at) => { const t0 = m.clock.t; m.b.feel = ms => reading(s => ({ x: at.reduce((x, a) => x + rattle(s - (t0 + a) / 1000), 0) }), ms / 1000); };
+
+  test('a hard knock that rattles is a tap, never a move', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0;
+    knocks(m, 0); m.run(1500);
+    assert.deepEqual(m.said.filter(l => !l.startsWith('jolt')), ['tap']);
+    assert.match(m.said.find(l => l.startsWith('jolt')), /^jolt g=\d\.\d\d ms=1\d\d tilt=0 turn=-?0 as=tap$/);
+  });
+
+  test('two hard knocks 250 ms apart, the second while the cube still rattles: a double tap takes the clock away', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('C'); m.run(9000); m.said.length = 0;
+    knocks(m, 0, 250); m.run(1500);
+    assert.deepEqual(m.said, ['clock off']);
+    assert.equal(m.state(), 'unforming');
+  });
+
+  test('three hard knocks put the clock on, and none is told as a move', () => {
+    const m = make();
+    m.cmd('h 43200'); m.said.length = 0;
+    knocks(m, 0, 250, 500); m.run(1500);
+    assert.deepEqual(m.said, ['tap', 'taps 3', 'clock on']);
+  });
+
+  test('a nudge is a move, not a tap', () => {
+    const m = make();
+    m.cmd('h 43200'); m.said.length = 0;
+    m.hand.start('nudge', m.clock.t); m.run(3000);
+    assert.equal(m.said.length, 1, m.said.join(', '));
+    assert.match(m.said[0], /^moved 0\.\d\d$/);
   });
 });
 

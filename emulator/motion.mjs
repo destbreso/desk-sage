@@ -8,8 +8,10 @@ export const SWAY_HZ = 1.4, SWAY_DAMP = 0.2, PUSH_DEG = 35, LEAN_MAX = 32;
 export const ROLL_PX = 8000, ROLL_DRAG = 2.5, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3, ROLL_MAX = 112;
 export const LEVEL_DEG = 3;
 export const TURN_PER_DPS = 0.15, TURN_MAX = 65;
-export const TWIST_DPS = 30, TWIST_MIN = 60, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40, TWIST_STILL_MS = 800;
+export const TWIST_DPS = 30, TWIST_MIN = 40, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40, TWIST_STILL_MS = 800;
 export const TURN_REPORT_MIN = 15;
+export const JOLT_QUIET_MS = 100, KNOCK_MS = 150, KNOCK_TILT = 4, KNOCK_TURN = 5;
+export const JOLT_IGNORED = 0, JOLT_TAP = 1, JOLT_MOVE = 2;
 
 export class Motion {
   constructor() {
@@ -23,6 +25,8 @@ export class Motion {
     this.twistPending = false; this.twistDeg = 0;
     this.turnPending = false; this.turnOut = 0; this.turnNet = 0; this.turnAll = 0; this.turnPeak = 0; this.turnMoved = 0; this.turnMs = 0;
     this.turnShook = false; this.turnSpun = false; this.turnTwist = false;
+    this.joltPending = false; this.joltPeak = 0; this.joltTilt = 0; this.joltTurn = 0; this.joltMs = 0; this.joltAs = 0;
+    this.knockPending = false; this.knockAt = 0; this.tapG = f(0.15);
     this.shaking = false; this.calm = true;
     // private, as motion.h has them
     this.first = true;
@@ -34,6 +38,7 @@ export class Motion {
     this.yh = 0; this.yhv = 0; this.yawRate = 0; this.moveSpin = 0; this.spinSum = 0;
     this.lastSpin = 0;
     this.twStart = 0; this.twStir = 0; this.twNet = 0; this.twPeak = 0; this.twAll = 0; this.twFast = 0; this.twMoved = 0;
+    this.brStart = 0; this.brLast = 0; this.brPeak = 0; this.brTurn = 0; this.bux = 0; this.buy = 0; this.buz = 1; this.moveReal = false;
     this.sp = 0; this.sv = 0;
     this.lastHard = 0; this.shakeStart = 0; this.calmSince = 0; this.shakeSaid = false;
   }
@@ -105,7 +110,24 @@ export class Motion {
     if (this.shakeStart && ms - this.shakeStart >= 3000 && !this.shakeSaid) { this.shakeSecs = 3; this.shakePending = true; this.shakeSaid = true; }
     if (this.shakePending) this.moveShook = true;
     const strength = Math.max(linMag, f(this.spin / 300));
-    if (strength > 0.1) { this.lastMove = ms; if (!this.moveStart) { this.moveStart = ms; this.movePeak = 0; this.moveShook = false; this.moveSpin = 0; } if (strength > this.movePeak) this.movePeak = strength; }
+    if (strength > 0.1) { this.lastMove = ms; if (!this.moveStart) { this.moveStart = ms; this.movePeak = 0; this.moveShook = false; this.moveSpin = 0; this.moveReal = false; } if (strength > this.movePeak) this.movePeak = strength; }
+    // a jolt: the burst followed, then classified once quiet
+    if (strength > 0.1) {
+      if (!this.brStart) { this.brStart = ms; this.brPeak = 0; this.brTurn = 0; this.bux = this.dx; this.buy = this.dy; this.buz = this.dz; }
+      this.brLast = ms;
+      if (linMag > this.brPeak) this.brPeak = linMag;
+    }
+    if (this.brStart) {
+      this.brTurn = f(this.brTurn + this.yawRate * dt);
+      if (ms - this.brLast >= JOLT_QUIET_MS) {
+        const dot = f(this.bux * this.dx + this.buy * this.dy + this.buz * this.dz), tilt = f(Math.acos(dot > 1 ? 1 : dot) * 57.29578);
+        const lasted = this.brLast - this.brStart;
+        const as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || Math.abs(this.brTurn) > KNOCK_TURN ? JOLT_MOVE : this.brPeak >= this.tapG ? JOLT_TAP : JOLT_IGNORED;
+        if (as === JOLT_TAP) { this.knockPending = true; this.knockAt = this.brStart; } else this.moveReal = true;
+        Object.assign(this, { joltPending: true, joltPeak: this.brPeak, joltMs: lasted, joltTilt: tilt, joltTurn: this.brTurn, joltAs: as });
+        this.brStart = 0;
+      }
+    }
     if (this.moveStart) this.moveSpin = f(this.moveSpin + Math.abs(this.yawRate) * dt);
     if (Math.abs(this.yawRate) > 60) { this.spinSum = f(this.spinSum + Math.abs(this.yawRate) * dt); this.lastSpin = ms; }
     else if (this.spinSum > 0 && ms - this.lastSpin > 300) this.spinSum = Math.max(0, f(this.spinSum - 60 * dt));
@@ -113,7 +135,7 @@ export class Motion {
     this.spinSoFar = this.spinSum;
     if (this.moveStart && ms - this.lastMove > 500) {
       // a move that turned it a twist's worth or more is the turn's (a twist or a spin), not a move of its own
-      if (this.lastMove - this.moveStart >= 100 && !this.moveShook && this.moveSpin < TWIST_MIN) { this.movedPeak = this.movePeak; this.movedPending = true; }
+      if (this.lastMove - this.moveStart >= 100 && !this.moveShook && this.moveSpin < TWIST_MIN && this.moveReal) { this.movedPeak = this.movePeak; this.movedPending = true; }
       this.moveStart = 0;
     }
     // a twist: open from the first sample turning faster than TWIST_DPS, closed once nothing has moved for
