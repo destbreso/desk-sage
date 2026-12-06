@@ -12,8 +12,8 @@
 // played only if the art holds it: the rain's (glyph_form, glyph_dissolve), hello, the offline answers to a touch
 // (tap_dizzy, cam_wake, sulk) and balance, the poses a lean is drawn from.
 //
-// The clock (sheet 25; clock.h draws it): a quarter turn of the cube on the desk, let go, or "C", goes from Sage to the
-// clock and back. Sage comes apart into the rain (glyph_dissolve), the rain forms the time from the colon out, and the
+// The clock (sheet 25; clock.h draws it): a twist of the cube on the desk (a quarter out and back, let go, as a knob
+// springs back), or "C", goes from Sage to the clock and back. Sage comes apart into the rain (glyph_dissolve), the rain forms the time from the colon out, and the
 // time shows with the rain falling behind and its colon blinking; back, the time falls apart into the rain and Sage
 // forms out of it (glyph_form). The time is the internet's (NTP, with a time zone saved) or else the bridge's
 // heartbeat; with neither it shows --:-- rather than invent one. While the clock is on, the player goes on underneath
@@ -38,7 +38,7 @@
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
-//   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a quarter turn does; on and off (or 1 and 0) say which;
+//   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
 //                     a, b or c sets its look (stacked digits, one line, seven segments; c at first), kept on the board.
 //                     Answered "ok clock=<on|off> look=<a|b|c> time=<HH:MM|--:-->"
 //   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height, the cores
@@ -50,8 +50,8 @@
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
 // The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
-// "spun <turns>" when it was spun on the desk three quarters of a turn or more, "quarter <degrees>" when it was
-// turned a quarter and let go (then "clock on" or "clock off", whichever it went to), and
+// "spun <turns>" when it was spun on the desk three quarters of a turn or more, "twist <degrees>" when it was
+// twisted a quarter out and back and let go, with how far it went out (then "clock on" or "clock off"), and
 // "shake <seconds>" when it has been moved hard for one to three seconds or more. With the bridge there that is all it does (Sage's mind chooses what plays, so nothing reacts
 // twice); offline it plays one of the art's taps itself, as "e tap" does, and for a shake it is dizzy, or from three
 // seconds the rain's dissolve and form. Moved or
@@ -617,8 +617,8 @@ static bool imuInit() {
 static motion::Motion mo;
 static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, spin = 0;
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
-static volatile bool shakePending = false, movedPending = false, spunPending = false, quarterPending = false;
-static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, quarterDeg = 0;
+static volatile bool shakePending = false, movedPending = false, spunPending = false, twistPending = false;
+static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
 static void imuTask(void*) {
   float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
   for (;;) {
@@ -635,7 +635,7 @@ static void imuTask(void*) {
       if (mo.shakePending) { shakeSecs = mo.shakeSecs; shakePending = true; mo.shakePending = false; }
       if (mo.movedPending) { movedPeak = mo.movedPeak; movedPending = true; mo.movedPending = false; }
       if (mo.spunPending) { spunTurns = mo.spunTurns; spunPending = true; mo.spunPending = false; }
-      if (mo.quarterPending) { quarterDeg = mo.quarterDeg; quarterPending = true; mo.quarterPending = false; }
+      if (mo.twistPending) { twistDeg = mo.twistDeg; twistPending = true; mo.twistPending = false; }
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
@@ -1276,9 +1276,9 @@ void loop() {
       if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
     }
   }
-  if (quarterPending) {
-    quarterPending = false;
-    say("quarter %.0f", (float)quarterDeg);        // turned a quarter on the desk and let go: the clock's dial
+  if (twistPending) {
+    twistPending = false;
+    say("twist %.0f", (float)twistDeg);            // twisted a quarter out and back and let go: the clock's knob
     if (clockReady()) { clockWant = !clockWant; say(clockWant ? "clock on" : "clock off"); }
   }
   if (shakePending) {

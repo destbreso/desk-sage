@@ -3,6 +3,7 @@
 // of the same name there: change one, change both. The arithmetic is the engine's own (JavaScript's doubles), with one
 // difference from the design: a cell's distance from the middle is Math.sqrt of the sum of squares, as the board's
 // sqrt() takes it, where the design calls Math.hypot (the same value but for the last bit).
+// Part of Sage's art: see LICENSE-ART.md.
 
 import { RAIN, PRINTS, PLACES, CHARS, CELLS, FIRST } from './clock_cells.mjs';
 

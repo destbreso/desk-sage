@@ -5,6 +5,7 @@
 // clock_cells.h (tools/clock_cells.mjs reads them from design/sage-clock.js). The arithmetic is the engine's, in
 // doubles and in the same order, so the board picks the glyphs and colours the design does. Plain C++ with no hardware:
 // tools/clock_check.cpp builds it on the Mac (with fused multiply-add off), and emulator/clock.mjs is the same code.
+// Part of Sage's art: see LICENSE-ART.md.
 #pragma once
 #include <math.h>
 #include <stddef.h>

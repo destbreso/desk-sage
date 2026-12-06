@@ -1,5 +1,5 @@
-// The clock (sheet 25) on a fake clock, with Sage's own art: the quarter turn that switches it (and the spin that
-// still does not), the way from Sage to the clock and back, the C command and the three looks, the time it does not
+// The clock (sheet 25) on a fake clock, with Sage's own art: the twist that switches it (and the spin, the quarter
+// turn left turned and the wiggle that do not), the way from Sage to the clock and back, the C command and the three looks, the time it does not
 // know, what it does while it shows, and its frames against the firmware's own clock.h (tools/clock_check.cpp, built
 // with clang++; skipped without it).
 
@@ -46,17 +46,27 @@ const greenCells = f => [...f.lit.subarray(0, f.n)].filter(c => {
   return G > R * 1.25 && G > B * 1.1 && L > 70;
 });
 
-describe('the quarter turn (motion.h, fed by the demo\'s hand)', () => {
-  test('turned a quarter and let go: told once, 0.8 s after it stopped, with how far, and the clock comes on; not also a move', () => {
+describe('the twist (motion.h, fed by the demo\'s hand)', () => {
+  // by hand (Shift, Alt and drag): through these angles from where it was grabbed, each reached in 8 steps of 16 ms,
+  // then let go; a repeated angle is a moment held there
+  const turn = (m, ...path) => {
+    m.hand.grab('turn', m.clock.t);
+    let at = 0;
+    for (const deg of path) { for (let k = 1; k <= 8; k++) { m.hand.drag(2 * (at + (deg - at) * k / 8), 0, m.clock.t); m.run(16); } at = deg; }
+    m.hand.release(m.clock.t); m.run(2500);
+  };
+  const told = m => m.said.filter(l => /^(twist|quarter|clock)/.test(l));
+
+  test('twisted a quarter out and back, let go: told once with how far it went out, 0.8 s after it stopped, and the clock comes on; not also a move', () => {
     const m = make(), start = m.clock.t;
-    assert.ok(m.hand.start('quarter', m.clock.t));
-    m.run(3000);
-    assert.deepEqual(m.said, ['quarter 89', 'clock on']);
+    assert.ok(m.hand.start('twist', m.clock.t));
+    m.run(4000);
+    assert.deepEqual(m.said, ['twist 89', 'clock on']);
     const after = m.at[0] - start;
-    assert.ok(after >= 1600 && after < 1700, `told ${after} ms after it started turning (0.8 s turning, 0.8 s still)`);
+    assert.ok(after >= 2250 && after < 2350, `told ${after} ms after it started turning (1.5 s out and back, 0.8 s still)`);
   });
 
-  test('a whole spin is still a spin: dizzy, and no quarter', () => {
+  test('a whole spin is still a spin: dizzy, and no twist', () => {
     const m = make();
     m.hand.start('spin', m.clock.t);
     const seen = trace(m, 5000);
@@ -65,32 +75,33 @@ describe('the quarter turn (motion.h, fed by the demo\'s hand)', () => {
     assert.equal(m.state(), 'off');
   });
 
-  test('by hand: a quarter either way switches it; a half turn, or there and back, does nothing', () => {
+  test('by hand: a twist either way switches it; one too small, a wiggle or one too far does nothing', () => {
     const m = make();
-    const turn = (...to) => {                              // degrees from where it was grabbed, a step every 16 ms, then let go
-      m.hand.grab('turn', m.clock.t);
-      for (const deg of to) for (let k = 1; k <= 8; k++) { m.hand.drag(2 * deg * k / 8, 0, m.clock.t); m.run(16); }
-      m.hand.release(m.clock.t); m.run(2500);
-    };
-    turn(90);
-    assert.match(m.said.join(', '), /^quarter (8[5-9]|9[0-5]), clock on$/);
+    turn(m, 90, 90, 0);
+    assert.match(told(m).join(', '), /^twist (7[5-9]|8\d|9[0-5]), clock on$/);
     m.run(8000); m.said.length = 0;
-    turn(-90);
-    assert.match(m.said.join(', '), /^quarter -(8[5-9]|9[0-5]), clock off$/);
+    turn(m, -90, -90, 0);
+    assert.match(told(m).join(', '), /^twist -(7[5-9]|8\d|9[0-5]), clock off$/);
     m.run(8000); m.said.length = 0;
-    turn(180);
-    assert.deepEqual(m.said.filter(l => /^(quarter|clock|spun)/.test(l)), [], `a half turn: ${m.said}`);
-    turn(90, 0);
-    assert.deepEqual(m.said.filter(l => /^(quarter|clock|spun)/.test(l)), [], `there and back: ${m.said}`);
+    turn(m, 40, 40, 0);
+    assert.deepEqual(told(m), [], `too small: ${m.said}`);
+    turn(m, 65, 65, 0, 65, 65, 0);
+    assert.deepEqual(told(m), [], `a wiggle: ${m.said}`);
+    turn(m, 160, 160, 0);
+    assert.deepEqual(told(m), [], `too far: ${m.said}`);
     assert.equal(m.state(), 'off');
   });
 
-  test('turned back home, the clock goes again', () => {
+  test('a quarter turn left turned switches nothing, and neither does turning it back', () => {
     const m = make();
-    m.hand.start('quarter', m.clock.t); m.run(10000);
-    assert.equal(m.state(), 'showing');
+    turn(m, 90);
+    assert.deepEqual(told(m), [], `left turned: ${m.said}`);
+    turn(m, -90);
+    assert.deepEqual(told(m), [], `turned back: ${m.said}`);
+    turn(m, 90);
     m.hand.home(m.clock.t); m.run(3000);
-    assert.deepEqual(m.said, ['quarter 89', 'clock on', 'quarter -89', 'clock off']);
+    assert.deepEqual(told(m), [], `back home: ${m.said}`);
+    assert.equal(m.state(), 'off');
   });
 });
 
@@ -237,8 +248,8 @@ describe('the clock', () => {
     assert.equal(m.b.state().clockFace.glyphs, 0);
     m.cmd('C');
     assert.equal(m.said.at(-1), "err the art has none of the rain's glyphs: no clock");
-    m.hand.start('quarter', m.clock.t); m.run(3000);
-    assert.deepEqual(m.said.filter(l => /^(quarter|clock)/.test(l)), ['quarter 89'], 'told, and nothing more');
+    m.hand.start('twist', m.clock.t); m.run(4000);
+    assert.deepEqual(m.said.filter(l => /^(twist|clock)/.test(l)), ['twist 89'], 'told, and nothing more');
     assert.equal(m.state(), 'off');
   });
 });

@@ -7,6 +7,7 @@ Sage is the robot companion of destbreso.com. It isn't open source, but you can 
 That covers:
 
 - everything in `design/`, where Sage is drawn as code;
+- the clock, which is Sage's look and its glyph engine as the board and the emulator run them: `firmware/src/clock.h`, `firmware/src/clock_cells.h`, `emulator/clock.mjs`, `emulator/clock_cells.mjs` and `tools/clock_cells.mjs`, which writes the cells;
 - the frames baked from it, such as `firmware/data/sage.bin` and any clip file;
 - its voice and sounds, and whatever the tools in this repository render from them;
 - the pictures and recordings of Sage in `gallery/` and anywhere else in this repository.

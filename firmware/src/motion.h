@@ -1,6 +1,5 @@
 // How the cube moves, from the motion sensor's samples (about 1000 a second): which way is up, its body's balance on
-// its treads (sheets 19 to 23), its roll across the cube's floor, and the shakes, moves, spins and quarter turns it
-// reports. Plain C++
+// its treads (sheets 19 to 23), its roll across the cube's floor, and the shakes, moves, spins and twists it reports. Plain C++
 // with no hardware: main.cpp's imuTask feeds it, tools/motion_check.cpp runs it on the Mac, and the emulator
 // (emulator/motion.mjs) mirrors it line for line.
 #pragma once
@@ -16,11 +15,12 @@ constexpr float SWAY_HZ = 1.4f, SWAY_DAMP = 0.2f, PUSH_DEG = 35, LEAN_MAX = 32;
 constexpr float ROLL_PX = 8000, ROLL_DRAG = 2.5f, ROLL_HOME = 5, ROLL_DOWNHILL = 0.3f, ROLL_MAX = 112;   // px/s² a g, 1/s, 1/s²
 constexpr float LEVEL_DEG = 3;          // a desk a little off level, or the sensor a little off square, is not a tilt
 constexpr float TURN_PER_DPS = 0.15f, TURN_MAX = 65;
-// A quarter turn on the desk, let go (the clock's dial): turned one way 60 to 135 degrees with no more than 30 of it
-// back and forth, then still for 0.8 s. A hand's spin goes on in pushes with shorter lulls, so it never stops that long
-// between them; a turn of more is a spin's, and a turn there and back is no turn.
-constexpr float QUARTER_DPS = 30, QUARTER_MIN = 60, QUARTER_MAX = 135, QUARTER_SLACK = 30;
-constexpr uint32_t QUARTER_STILL_MS = 800;
+// A twist on the desk (the clock's knob): turned a quarter one way and back, let go, so the cube faces you again. Out
+// 60 to 135 degrees, back to within 30 of where it started, no more turning in all than out and back plus 40 (one
+// twist, not a wiggle), then still for 0.8 s, so a hand that stops a moment at the quarter is still one twist. A spin
+// goes one way and never comes back, and a quarter turn left turned does not come back either.
+constexpr float TWIST_DPS = 30, TWIST_MIN = 60, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40;
+constexpr uint32_t TWIST_STILL_MS = 800;
 
 struct Motion {
   // Which way is up, in the sensor's axes (at rest the accelerometer reads 1 g upward): carried through a move by the
@@ -53,9 +53,9 @@ struct Motion {
   bool movedPending = false; float movedPeak = 0;
   // spun three quarters of a turn or more, with how many turns;
   bool spunPending = false; float spunTurns = 0;
-  // turned a quarter and let go, with how far (degrees, counterclockwise seen from above positive). Never in the same
-  // turn as a shake or a spin, and not also a move.
-  bool quarterPending = false; float quarterDeg = 0;
+  // twisted a quarter out and back and let go, with how far it went out (degrees, counterclockwise seen from above
+  // positive). Never in the same turn as a shake or a spin, and not also a move.
+  bool twistPending = false; float twistDeg = 0;
   // For taps: whether it shakes, and whether it was at rest until this sample (read before this sample, which carries
   // a tap's own jolt): one being held, tilted or slid jolts too, and is not tapped.
   bool shaking = false, calm = true;
@@ -130,22 +130,23 @@ struct Motion {
     if (spinSum >= 270 && ms - lastSpin > 600) { spunTurns = spinSum / 360; spunPending = true; spinSum = 0; }
     spinSoFar = spinSum;
     if (moveStart && ms - lastMove > 500) {
-      // a move that turned it a quarter's worth or more is the turn's (a quarter or a spin), not a move of its own
-      if (lastMove - moveStart >= 100 && !moveShook && moveSpin < QUARTER_MIN) { movedPeak = movePeak; movedPending = true; }
+      // a move that turned it a twist's worth or more is the turn's (a twist or a spin), not a move of its own
+      if (lastMove - moveStart >= 100 && !moveShook && moveSpin < TWIST_MIN) { movedPeak = movePeak; movedPending = true; }
       moveStart = 0;
     }
-    // a quarter turn: open from the first sample turning faster than QUARTER_DPS, summing the turn every sample (both
-    // ways, and how far in all), closed once nothing has moved for QUARTER_STILL_MS
+    // a twist: open from the first sample turning faster than TWIST_DPS, summing the turn every sample (where it is
+    // from the start, the farthest it went, and how far in all), closed once nothing has moved for TWIST_STILL_MS
     bool stir = linMag > 0.05f || spin > 15;
-    if (!qStart && fabsf(yawRate) > QUARTER_DPS) { qStart = ms; qNet = qAll = 0; }
-    if (qStart) {
-      qNet += yawRate * dt; qAll += fabsf(yawRate) * dt;
-      if (stir) qStir = ms;
-      if (shakePending || spunPending) qStart = 0;
-      else if (ms - qStir >= QUARTER_STILL_MS) {
-        float a = fabsf(qNet);
-        if (a >= QUARTER_MIN && a <= QUARTER_MAX && qAll - a <= QUARTER_SLACK) { quarterDeg = qNet; quarterPending = true; }
-        qStart = 0;
+    if (!twStart && fabsf(yawRate) > TWIST_DPS) { twStart = ms; twNet = twPeak = twAll = 0; }
+    if (twStart) {
+      twNet += yawRate * dt; twAll += fabsf(yawRate) * dt;
+      if (fabsf(twNet) > fabsf(twPeak)) twPeak = twNet;
+      if (stir) twStir = ms;
+      if (shakePending || spunPending) twStart = 0;
+      else if (ms - twStir >= TWIST_STILL_MS) {
+        float out = fabsf(twPeak);
+        if (out >= TWIST_MIN && out <= TWIST_MAX && fabsf(twNet) <= TWIST_BACK && twAll <= 2 * out + TWIST_SLACK) { twistDeg = twPeak; twistPending = true; }
+        twStart = 0;
       }
     }
     if (ms - lastHard > 2000) shakeSaid = false;
@@ -164,7 +165,7 @@ struct Motion {
   float ph = 0, phv = 0;                                          // and the one forward and back
   float yh = 0, yhv = 0, yawRate = 0, moveSpin = 0, spinSum = 0;  // its turn, the spin, how far the cube turned
   uint32_t lastSpin = 0;
-  uint32_t qStart = 0, qStir = 0; float qNet = 0, qAll = 0;      // a quarter turn under way: since, last moved, how far
+  uint32_t twStart = 0, twStir = 0; float twNet = 0, twPeak = 0, twAll = 0;   // a twist under way: since, last moved, how far
   float sp = 0, sv = 0;                                           // where its wheels are, and how fast they roll
   uint32_t lastHard = 0, shakeStart = 0, calmSince = 0; bool shakeSaid = false;
 };

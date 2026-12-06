@@ -86,7 +86,7 @@ export class Board {
     // imuTask's motion (motion.h), fed a sample every millisecond from `feel` (the page's hand; at rest without it)
     this.mo = new Motion(); this.imuAt = -1; this.feel = null;
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
-    this.quarterPending = false; this.quarterDeg = 0;
+    this.twistPending = false; this.twistDeg = 0;
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockLook = 2; this.clockSeq = -1;
     this.clockRainAt = 0; this.clockRain0 = 0; this.clockPhase = 0;
@@ -378,7 +378,7 @@ export class Board {
       if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
       if (this.mo.movedPending) { this.movedPeak = this.mo.movedPeak; this.movedPending = true; this.mo.movedPending = false; }
       if (this.mo.spunPending) { this.spunTurns = this.mo.spunTurns; this.spunPending = true; this.mo.spunPending = false; }
-      if (this.mo.quarterPending) { this.quarterDeg = this.mo.quarterDeg; this.quarterPending = true; this.mo.quarterPending = false; }
+      if (this.mo.twistPending) { this.twistDeg = this.mo.twistDeg; this.twistPending = true; this.mo.twistPending = false; }
     }
     this.imuAt = now;
   }
@@ -731,9 +731,9 @@ export class Board {
         if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }  // on its own, it answers itself, and is awake a while
       }
     }
-    if (this.quarterPending) {
-      this.quarterPending = false;
-      this.say(`quarter ${this.quarterDeg.toFixed(0)}`);       // turned a quarter on the desk and let go: the clock's dial
+    if (this.twistPending) {
+      this.twistPending = false;
+      this.say(`twist ${this.twistDeg.toFixed(0)}`);           // twisted a quarter out and back and let go: the clock's knob
       if (this.clockReady()) { this.clockWant = !this.clockWant; this.say(this.clockWant ? 'clock on' : 'clock off'); }
     }
     if (this.shakePending) {

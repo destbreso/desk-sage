@@ -1,7 +1,7 @@
 // Does the emulator's body move as the board's does? Every gesture of the demo (emulator/gestures.mjs), with rest
 // before and after it, is read as the board's sensor reads it, a sample a millisecond, and fed both to the firmware's
 // own motion.h built for the Mac (tools/motion_check.cpp) and to the emulator's emulator/motion.mjs. What each reports
-// (a shake, a move, a spin, a quarter turn) must be the same, at the same millisecond, and its body (up, lean, slide,
+// (a shake, a move, a spin, a twist) must be the same, at the same millisecond, and its body (up, lean, slide,
 // pitch, turn) within TOLERANCE of the board's all the way through.
 //
 //   node emulator/checks/motion_fidelity.mjs
@@ -37,7 +37,7 @@ export function stream() {
 }
 
 const said = m => m.shakePending ? `shake:${m.shakeSecs.toFixed(1)}` : m.spunPending ? `spun:${m.spunTurns.toFixed(1)}` : m.movedPending ? `moved:${m.movedPeak.toFixed(2)}`
-  : m.quarterPending ? `quarter:${m.quarterDeg.toFixed(0)}` : '-';
+  : m.twistPending ? `twist:${m.twistDeg.toFixed(0)}` : '-';
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const lines = stream();
@@ -46,7 +46,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (let i = 0; i < lines.length; i++) {
     const [ms, dt, x, y, z, gx, gy, gz] = lines[i].split(' ').map(Number);
     m.step(x, y, z, gx, gy, gz, dt, ms);
-    const e = said(m); m.shakePending = m.spunPending = m.movedPending = m.quarterPending = false;
+    const e = said(m); m.shakePending = m.spunPending = m.movedPending = m.twistPending = false;
     const b = board[i].split(' '), bv = b.slice(1, 13).map(Number);
     if (e !== '-') emuSaid.push(`${ms} ${e}`);
     if (b[14] !== '-') boardSaid.push(`${b[0]} ${b[14]}`);

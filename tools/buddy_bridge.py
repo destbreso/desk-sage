@@ -49,9 +49,9 @@ Extras for debugging:  GET /status   POST /cmd  (body: a raw command such as "s 
                        "tap" or "fidget", for the board to choose one; or a clip: a file in ~/.desk-buddy/clips
                        made by tools/export_frames.py --clip, sent to the board over Wi-Fi first)
                        GET /sound    POST /sound (body: on | off | toggle | play <moment>)
-The board's clock goes through POST /cmd too: "C" goes from Sage to the clock or back (as a quarter turn of the cube
-does), "C on" or "C off" says which, and "C a", "C b" or "C c" sets its look, which the board keeps. The board says
-"quarter <degrees>" and "clock on" or "clock off" when it is turned; the bridge only logs them for now.
+The board's clock goes through POST /cmd too: "C" goes from Sage to the clock or back (as a twist of the cube does, a
+quarter out and back), "C on" or "C off" says which, and "C a", "C b" or "C c" sets its look, which the board keeps. The
+board says "twist <degrees>" and "clock on" or "clock off" when it is twisted; the bridge only logs them for now.
 Install as a login item with tools/install_bridge.sh.
 
 Without a board: python3 tools/buddy_bridge.py --emulator (or "emulator": true in config.json) drives the
