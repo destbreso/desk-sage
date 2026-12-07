@@ -147,7 +147,14 @@ func post(_ body: Data) {
     _ = done.wait(timeout: .now() + 2)
 }
 
-let trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+// The system's dialog asking for Accessibility comes up once per build of this program, not at every start: until the
+// grant takes effect launchd restarts it every minute (below), and asking each time put the dialog up every minute.
+let askedFile = (NSHomeDirectory() as NSString).appendingPathComponent(".desk-buddy/appwatch.asked")
+let builtAt = (try? FileManager.default.attributesOfItem(atPath: Bundle.main.executablePath ?? CommandLine.arguments[0])[.modificationDate] as? Date) ?? Date()
+let askedAt = (try? FileManager.default.attributesOfItem(atPath: askedFile)[.modificationDate] as? Date) ?? .distantPast
+let ask = askedAt < builtAt
+if ask { FileManager.default.createFile(atPath: askedFile, contents: nil, attributes: [.posixPermissions: 0o600]) }
+let trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": ask] as CFDictionary)
 let started = Date()
 var lastBody = Data(), lastSent = Date.distantPast
 while true {
