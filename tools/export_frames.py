@@ -575,8 +575,9 @@ def build():
     if off >= 1 << 30: sys.exit("more than a gigabyte of frames")
     for _, blob in stored:
         out += blob
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "wb") as f:
+    private = os.path.dirname(os.path.abspath(out_path)) == CLIPS     # the runtime folder is the owner's alone
+    os.makedirs(os.path.dirname(out_path), mode=0o700 if private else 0o777, exist_ok=True)
+    with open(out_path, "wb", opener=(lambda p, flags: os.open(p, flags, 0o600)) if private else None) as f:
         f.write(out)
     if refs_path:                                    # [u32 frame index][u32 length][zlib of its RGBA], per glyph frame
         with open(refs_path, "wb") as f:

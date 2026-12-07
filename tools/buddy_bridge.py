@@ -182,10 +182,32 @@ SLACK_VIP_HOLD = 30 * 60                # a VIP's letter goes away by itself aft
 MESSAGE_GAP = 60                        # at most one message noticed a minute, however many land
 MESSAGE_FRESH = 10 * 60                 # older messages (the bridge was down, the Mac asleep) are not noticed
 
-os.makedirs(HOME, exist_ok=True)
+# Everything here is the owner's alone: the folder 0700, every file 0600 (config.json holds tokens, the log and
+# state.json what you work on). tools/install_bridge.sh makes what is already there so too.
+os.makedirs(HOME, mode=0o700, exist_ok=True)
+
+
+def write_private(path, text):
+    """Write a file of the runtime folder whole (a temporary copy renamed over it), readable by its owner only."""
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)                                  # (O_CREAT's mode applies only to a file it creates)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+class PrivateLog(logging.handlers.RotatingFileHandler):
+    """The bridge's log, readable by its owner only, and each file rotation starts."""
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a", encoding=self.encoding, errors=self.errors)
+
+
 log = logging.getLogger("bridge")
 log.setLevel(logging.INFO)
-_h = logging.handlers.RotatingFileHandler(os.path.join(HOME, "bridge.log"), maxBytes=500_000, backupCount=2)
+_h = PrivateLog(os.path.join(HOME, "bridge.log"), maxBytes=500_000, backupCount=2)
 _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
 log.addHandler(_h)
 if sys.stderr.isatty():          # under launchd stderr is bridge.out, which only needs crashes
@@ -770,10 +792,7 @@ class Calendar:
             if en.tzinfo is None: en = en.astimezone()
             out.append({"start": st.timestamp(), "end": en.timestamp(), "title": str(e.get("SUMMARY", ""))[:80]})
         out.sort(key=lambda m: m["start"])
-        tmp = MEETINGS_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(out, f)
-        os.replace(tmp, MEETINGS_FILE)
+        write_private(MEETINGS_FILE, json.dumps(out))
         log.info("calendar: %d upcoming meetings", len(out))
 
 
@@ -940,10 +959,7 @@ class Sounds:
         with self.lock:
             cfg = dict(self.settings())
             cfg["enabled"] = (not cfg.get("enabled", False)) if value == "toggle" else bool(value)
-            tmp = SOUNDS_FILE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(cfg, f, indent=2)
-            os.replace(tmp, SOUNDS_FILE)
+            write_private(SOUNDS_FILE, json.dumps(cfg, indent=2))
             log.info("sounds %s", "on" if cfg["enabled"] else "off")
             return cfg["enabled"]
 
@@ -1101,10 +1117,7 @@ class Buddy:
             data = json.dumps(self.state_locked(), sort_keys=True)
         if data == self.saved:
             return
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(data)
-        os.replace(tmp, STATE_FILE)
+        write_private(STATE_FILE, data)
         self.saved = data
 
     def load_state(self):
@@ -2371,6 +2384,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     import argparse
+    os.umask(0o077)                                       # what it and its children make here is the owner's alone
+    try: os.chmod(HOME, 0o700)
+    except OSError: pass
     ap = argparse.ArgumentParser(description="Desk Buddy bridge: Claude Code hooks to the board (see the top of this file).")
     ap.add_argument("--emulator", action="store_true", help='drive the web emulator (emulator/) instead of a board; also "emulator": true in config.json')
     ap.add_argument("--art", help='the art the board or the emulator plays, which Sage\'s mind and POST /play read its acts from (default: "art" in config.json, else firmware/data/sage.bin, else for the emulator the test card)')

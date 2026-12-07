@@ -10,9 +10,12 @@
 # Node, since a login item's PATH has none. Without them (the checkout moved, no Node) the bridge carries on
 # without the mind and says so in bridge.log; run this again from the checkout's new place.
 # No sounds are installed: Sage's voice is not made yet (docs/ROADMAP.md, Phase 3), so the bridge is silent.
+# The runtime is the owner's alone: the folder 0700 and every file in it 0600 (config.json holds tokens, the log and
+# state.json what you work on), what is already there made so too, and the two login items run with umask 077.
 # Uninstall: tools/install_bridge.sh --uninstall
 # Without the app watcher (no Accessibility permission asked): tools/install_bridge.sh --no-appwatch
 set -euo pipefail
+umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RT="$HOME/.desk-buddy"
 LABEL="com.deskbuddy.bridge"
@@ -31,6 +34,8 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 mkdir -p "$RT" "$HOME/Library/LaunchAgents"
+chmod 700 "$RT"
+chmod -R go-rwx "$RT"                   # what earlier installs, the bridge and tools/wifi_setup.py left readable
 [ -x "$RT/venv/bin/python" ] || python3 -m venv "$RT/venv"
 "$RT/venv/bin/pip" -q install --disable-pip-version-check --upgrade pip
 "$RT/venv/bin/pip" -q install --disable-pip-version-check pyserial icalendar recurring-ical-events
@@ -52,8 +57,8 @@ if cfg.get("mind") is not False:
 cfg["art"] = os.path.join(root, "firmware", "data", "sage.bin")
 if node:
     cfg["node"] = node
-mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o600     # it may hold tokens
-fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # it may hold tokens
+os.fchmod(fd, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")
@@ -96,6 +101,7 @@ cat > "$PLIST" <<EOF
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key><string>$RT/bridge.out</string>
   <key>StandardErrorPath</key><string>$RT/bridge.out</string>
 </dict></plist>
@@ -169,6 +175,7 @@ cat > "$WPLIST" <<EOF
   <key>ProgramArguments</key><array><string>$WBIN</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key><string>$RT/appwatch.out</string>
   <key>StandardErrorPath</key><string>$RT/appwatch.out</string>
 </dict></plist>

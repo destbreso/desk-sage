@@ -64,9 +64,10 @@ def main():
         if line.get("command") == status_cmd:
             settings.pop("statusLine"); changed.append("statusLine")
     else:
-        os.makedirs(RUNTIME, exist_ok=True)
+        os.makedirs(RUNTIME, mode=0o700, exist_ok=True)
+        os.chmod(RUNTIME, 0o700)                       # the runtime folder is the owner's alone (tools/install_bridge.sh)
         shutil.copy2(os.path.join(ROOT, "tools", "statusline.sh"), status_cmd)
-        os.chmod(status_cmd, 0o755)
+        os.chmod(status_cmd, 0o700)
         if not line:
             settings["statusLine"] = {"type": "command", "command": status_cmd}; changed.append("statusLine")
         elif line.get("command") != status_cmd:

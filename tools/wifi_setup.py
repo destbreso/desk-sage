@@ -20,6 +20,18 @@ BRIDGE = "com.deskbuddy.bridge"
 BRIDGE_PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{BRIDGE}.plist")
 
 
+def save_config(cfg):
+    """config.json, readable by its owner only (it holds the pairing token, and any Slack token), in a folder of the
+    owner's alone."""
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    os.chmod(HOME, 0o700)
+    fd = os.open(CONFIG + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(CONFIG + ".tmp", CONFIG)
+
+
 def posix_tz():
     """Your time zone as a POSIX rule (e.g. EST5EDT,M3.2.0,M11.1.0), from the footer of
     /etc/localtime, which is what the ESP32's clock understands."""
@@ -98,10 +110,7 @@ def main():
         else:
             cfg["board_token"] = token
             cfg.setdefault("board_host", "sage.local")
-            os.makedirs(HOME, exist_ok=True)
-        with open(CONFIG + ".tmp", "w") as f:
-            json.dump(cfg, f, indent=2)
-        os.replace(CONFIG + ".tmp", CONFIG)
+        save_config(cfg)
         if forget:
             print("Wi-Fi forgotten.")
             return

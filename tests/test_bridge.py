@@ -5,7 +5,7 @@ Run with the bridge's own Python (it has pyserial):
 Nothing here touches the real board, speakers or ~/.desk-buddy: the bridge is pointed at a temp
 folder and given fake device / focus / sound objects.
 """
-import importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, logging, os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 HOME = tempfile.mkdtemp(prefix="deskbuddy-test-")
@@ -432,6 +432,75 @@ class UntrustedTypes(BridgeTest):
         self.b.save_state()
         self.ticks_go_on(self.b)
         self.ticks_go_on(self.make())
+
+
+class PrivateRuntime(BridgeTest):
+    """~/.desk-buddy is the owner's alone: the folder 0700, every file 0600, whoever writes it."""
+    def mode(self, path):
+        return os.stat(path).st_mode & 0o777
+
+    def load(self, name):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(bridge.ROOT, "tools", name + ".py"))
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        return mod
+
+    def test_the_bridge_writes_its_files_for_its_owner_only(self):
+        with open(bridge.STATE_FILE, "w") as f:
+            f.write("{}")
+        os.chmod(bridge.STATE_FILE, 0o644)                    # as an older bridge left it
+        self.hook("UserPromptSubmit", "a")
+        self.b.save_state()
+        self.assertEqual(self.mode(bridge.STATE_FILE), 0o600)
+        with mock.patch.object(bridge, "SOUNDS_FILE", os.path.join(HOME, "sounds.json")):
+            bridge.Sounds().set_enabled(True)
+            self.assertEqual(self.mode(bridge.SOUNDS_FILE), 0o600)
+        path = os.path.join(HOME, "meetings.json")
+        bridge.write_private(path, "[]")
+        self.assertEqual(self.mode(path), 0o600)
+
+    def test_the_log_and_its_rotations(self):
+        path = os.path.join(HOME, "private.log")
+        with open(path, "w"):
+            pass
+        os.chmod(path, 0o644)
+        h = bridge.PrivateLog(path, maxBytes=200, backupCount=1)
+        self.addCleanup(h.close)
+        rec = logging.LogRecord("bridge", logging.INFO, __file__, 1, "x" * 150, None, None)
+        for _ in range(3):
+            h.emit(rec)
+        self.assertEqual((self.mode(path), self.mode(path + ".1")), (0o600, 0o600))
+
+    def test_wifi_setup_writes_the_config_for_its_owner_only(self):
+        wifi = self.load("wifi_setup")
+        home = tempfile.mkdtemp(prefix="deskbuddy-wifi-"); self.addCleanup(shutil.rmtree, home, True)
+        os.chmod(home, 0o755)
+        config = os.path.join(home, "config.json")
+        with open(config, "w") as f:
+            f.write("{}")
+        os.chmod(config, 0o644)
+        with mock.patch.object(wifi, "HOME", home), mock.patch.object(wifi, "CONFIG", config):
+            wifi.save_config({"board_token": "0123456789abcdef01234567"})
+        self.assertEqual((self.mode(home), self.mode(config)), (0o700, 0o600))
+        with open(config) as f:
+            self.assertEqual(json.load(f), {"board_token": "0123456789abcdef01234567"})
+
+    def test_the_hooks_installer_keeps_the_runtime_private(self):
+        hooks = self.load("install_hooks")
+        runtime, claude = tempfile.mkdtemp(prefix="deskbuddy-rt-"), tempfile.mkdtemp(prefix="deskbuddy-claude-")
+        self.addCleanup(shutil.rmtree, runtime, True); self.addCleanup(shutil.rmtree, claude, True)
+        os.chmod(runtime, 0o755)
+        with mock.patch.object(hooks, "RUNTIME", runtime), mock.patch.object(sys, "argv", ["install_hooks.py", "--config-dir", claude]), \
+                mock.patch("builtins.print"):
+            hooks.main()
+        self.assertEqual((self.mode(runtime), self.mode(os.path.join(runtime, "statusline.sh"))), (0o700, 0o700))
+
+    def test_the_installer_makes_the_runtime_and_its_login_items_private(self):
+        with open(os.path.join(bridge.ROOT, "tools", "install_bridge.sh")) as f:
+            sh = f.read()
+        self.assertIn("\numask 077\n", sh)
+        self.assertIn('chmod 700 "$RT"\nchmod -R go-rwx "$RT"', sh)
+        self.assertEqual(sh.count("<key>Umask</key><integer>63</integer>"), 2, "both login items run with umask 077")
+        self.assertIn("os.O_TRUNC, 0o600)", sh)
 
 
 class DeviceLinks(unittest.TestCase):
