@@ -38,6 +38,7 @@
         "deskSage.port": {
           "type": "number",
           "default": 47823,
+          "scope": "machine",
           "description": "The port of Desk Sage's bridge on this Mac (127.0.0.1)."
         }
       }
