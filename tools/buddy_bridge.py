@@ -64,7 +64,7 @@ Without a board: python3 tools/buddy_bridge.py --emulator (or "emulator": true i
 web emulator instead (emulator/, see its README): the bridge serves the page at /emulator/ and talks to it
 in the board's own line protocol. Everything else behaves as with a board.
 """
-import base64, glob, http.server, json, logging, logging.handlers, os, queue, random, re, shutil, struct, subprocess, sys, threading, time
+import base64, glob, http.server, json, logging, logging.handlers, math, os, queue, random, re, shutil, struct, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlparse
 try:
     import serial
@@ -189,6 +189,44 @@ _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
 log.addHandler(_h)
 if sys.stderr.isatty():          # under launchd stderr is bridge.out, which only needs crashes
     log.addHandler(logging.StreamHandler())
+
+
+def number(x):
+    """x as a finite float when it is a JSON number (never a bool or a string), else None. What comes in over HTTP or
+    back from state.json is checked with it before any arithmetic: one string where a number belongs once stopped every
+    tick, the heartbeat with it, and state.json carried it across restarts."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    x = float(x)
+    return x if math.isfinite(x) else None
+
+
+SESSION_STATES = ("idle", "working", "alert", "done")
+
+
+def saved_session(v):
+    """A session read back from state.json with only the keys the bridge keeps, each of its type; None if it is not one."""
+    if not isinstance(v, dict) or v.get("state") not in SESSION_STATES or number(v.get("t")) is None:
+        return None
+    s = {"state": v["state"], "t": number(v["t"]), "cwd": v["cwd"] if isinstance(v.get("cwd"), str) else ""}
+    for k in ("unseen", "snooze", "stale"):
+        if number(v.get(k)) is not None:
+            s[k] = number(v[k])
+    if isinstance(v.get("account"), str):
+        s["account"] = v["account"]
+    if v.get("nagged") is True:
+        s["nagged"] = True
+    return s
+
+
+def saved_usage(w):
+    """A usage reading read back from state.json, or None if it is not one."""
+    if not isinstance(w, dict) or number(w.get("pct")) is None or number(w.get("t")) is None:
+        return None
+    if w.get("resets") is not None and number(w.get("resets")) is None:
+        return None
+    return {"pct": number(w["pct"]), "resets": number(w.get("resets")), "t": number(w["t"]),
+            **({"source": w["source"]} if isinstance(w.get("source"), str) else {})}
 
 
 def command_kind(cmd, worked, payload):
@@ -749,7 +787,7 @@ APP_SUPPORT = os.path.expanduser("~/Library/Application Support")
 
 def account_of_config(path):
     """The account behind a Claude Code path, e.g. a hook's transcript_path (~/.claude-work/... -> work)."""
-    m = re.search(r"/\.claude-([^/]+)/", path or "")
+    m = re.search(r"/\.claude-([^/]+)/", path) if isinstance(path, str) else None
     return m.group(1).lower() if m else PERSONAL
 
 
@@ -1076,26 +1114,29 @@ class Buddy:
             return
         except Exception as e:
             log.info("ignoring unreadable %s: %s", STATE_FILE, e); return
-        now = time.time()
-        self.sessions = {k: v for k, v in (st.get("sessions") or {}).items()
-                         if isinstance(v, dict) and now - v.get("t", 0) < FORGET}
-        self.usage = st.get("usage") or {}
-        self.last_event = st.get("last_event", 0.0)
-        self.last_active = st.get("last_active", 0.0)
-        self.goodnight_night = st.get("goodnight_night")
-        self.meeting_dismissed = set(st.get("meeting_dismissed") or [])
-        self.meeting_alerted = set(st.get("meeting_alerted") or [])
-        self.letters = {k: v for k, v in (st.get("letters") or {}).items() if isinstance(v, dict) and v.get("since")}
+        if not isinstance(st, dict):
+            log.info("ignoring unreadable %s: not an object", STATE_FILE); return
+        now, kept = time.time(), lambda x: x.items() if isinstance(x, dict) else ()
+        sessions = {k: saved_session(v) for k, v in kept(st.get("sessions"))}
+        self.sessions = {k: v for k, v in sessions.items() if v and now - v["t"] < FORGET}
+        self.usage = {k: w for k, w in ((k, saved_usage(w)) for k, w in kept(st.get("usage"))) if w}
+        self.last_event = number(st.get("last_event")) or 0.0
+        self.last_active = number(st.get("last_active")) or 0.0
+        self.goodnight_night = st.get("goodnight_night") if isinstance(st.get("goodnight_night"), str) else None
+        starts = lambda x: {number(t) for t in x if number(t) is not None} if isinstance(x, list) else set()
+        self.meeting_dismissed = starts(st.get("meeting_dismissed"))
+        self.meeting_alerted = starts(st.get("meeting_alerted"))
+        self.letters = {k: v for k, v in kept(st.get("letters")) if isinstance(v, dict) and number(v.get("since"))}
         log.info("restored %d session(s) from %s", len(self.sessions), STATE_FILE)
 
     # ---- session bookkeeping ----
     def hook(self, p):
-        ev, sid, now = p.get("hook_event_name", ""), p.get("session_id", "?"), time.time()
+        ev, sid, now = p.get("hook_event_name", ""), str(p.get("session_id") or "?"), time.time()
         event = None
         with self.lock:
             fresh = now - self.last_event > HELLO_AFTER
             self.last_event = now
-            s = self.sessions.setdefault(sid, {"state": "idle", "t": now, "cwd": p.get("cwd", "")})
+            s = self.sessions.setdefault(sid, {"state": "idle", "t": now, "cwd": p["cwd"] if isinstance(p.get("cwd"), str) else ""})
             if p.get("transcript_path"):
                 s["account"] = account_of_config(p["transcript_path"])
             state = None
@@ -1583,11 +1624,12 @@ class Buddy:
         with self.lock:
             for window in ("five_hour", "seven_day"):
                 key = window if account == PERSONAL else f"{account}:{window}"
-                w = (rl or {}).get(window)
-                if isinstance(w, dict) and w.get("used_percentage") is not None:
+                w = rl.get(window) if isinstance(rl, dict) else None
+                pct = number(w.get("used_percentage")) if isinstance(w, dict) else None
+                if pct is not None:
                     old = self.usage.get(key, {})
-                    resets = w.get("resets_at") or (old.get("resets") if source == "app" else None)
-                    new = {"pct": float(w["used_percentage"]), "resets": resets, "t": time.time(), "source": source}
+                    resets = number(w.get("resets_at")) or (old.get("resets") if source == "app" else None)
+                    new = {"pct": max(0.0, min(100.0, pct)), "resets": resets, "t": time.time(), "source": source}
                     changed |= old.get("pct") != new["pct"]
                     self.usage[key] = new
         if changed:

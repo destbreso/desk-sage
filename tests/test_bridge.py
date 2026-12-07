@@ -364,6 +364,76 @@ class SavedState(BridgeTest):
         self.assertEqual(os.path.getmtime(bridge.STATE_FILE), m - 100)
 
 
+class UntrustedTypes(BridgeTest):
+    """What comes in over HTTP and back from state.json is checked before any arithmetic: one string where a number
+    belongs once stopped every tick (the heartbeat with it), and state.json carried it across restarts."""
+    BAD = {"rate_limits": {"five_hour": {"used_percentage": 10, "resets_at": "2026-12-07T00:00:00Z"}}}
+
+    def ticks_go_on(self, b):
+        b.dev.sent.clear()
+        self.clock.advance(bridge.HEARTBEAT_EVERY)
+        b.tick(self.clock())                                   # raises, as it did, if a reading is not a number
+        self.assertTrue(any(c.startswith("h ") for c in b.dev.sent), b.dev.sent)
+        b.update(force=True)
+        b.status()
+
+    def test_the_payload_that_stopped_the_heartbeat(self):
+        import threading, urllib.request
+        server = bridge.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        with mock.patch.object(bridge, "buddy", self.b):
+            req = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/usage", data=json.dumps(self.BAD).encode(),
+                                         method="POST", headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertEqual(r.status, 204)
+            for _ in range(200):
+                if self.b.usage: break
+                time.sleep(0.01)
+        self.assertEqual(self.b.usage["five_hour"]["resets"], None, "the string is not kept")
+        self.assertEqual(self.b.usage["five_hour"]["pct"], 10.0)
+        self.ticks_go_on(self.b)
+        self.b.save_state()
+        self.ticks_go_on(self.make())                          # and a restart reads it back cleanly
+
+    def test_a_percentage_must_be_a_number(self):
+        for bad in ("80", True, None, float("nan"), float("inf"), [80], {"x": 1}):
+            self.b.set_usage({"five_hour": {"used_percentage": bad, "resets_at": NOON + 60}})
+        self.b.set_usage(["not", "a", "dict"])
+        self.b.set_usage({"five_hour": "80%"})
+        self.assertEqual(self.b.usage, {})
+        self.b.set_usage({"five_hour": {"used_percentage": 250, "resets_at": NOON + 60}})
+        self.assertEqual(self.b.usage["five_hour"]["pct"], 100.0, "a reading past the limit is the limit")
+        self.ticks_go_on(self.b)
+
+    def test_a_poisoned_state_file_loads_clean(self):
+        with open(bridge.STATE_FILE, "w") as f:
+            json.dump({"sessions": {"a": {"state": "alert", "t": "soon"}, "b": {"state": "working", "t": NOON, "unseen": "x", "cwd": 7},
+                                    "c": {"state": "rm -rf", "t": NOON}, "d": ["not", "a", "session"]},
+                       "usage": {"five_hour": {"pct": 10, "resets": "x", "t": NOON}, "seven_day": {"pct": "50", "t": NOON},
+                                 "work:five_hour": {"pct": 20, "resets": NOON + 60, "t": NOON}},
+                       "last_event": "yesterday", "last_active": None, "goodnight_night": 3,
+                       "meeting_dismissed": [{"a": 1}, NOON], "meeting_alerted": "all", "letters": {"x": {"since": "now"}}}, f)
+        b = self.make()
+        self.assertEqual(b.sessions, {"b": {"state": "working", "t": NOON, "cwd": ""}})
+        self.assertEqual(set(b.usage), {"work:five_hour"})
+        self.assertEqual((b.last_event, b.last_active, b.goodnight_night, b.meeting_dismissed, b.meeting_alerted, b.letters),
+                         (0.0, 0.0, None, {NOON}, set(), {}))
+        self.ticks_go_on(b)
+        for junk in ("[1, 2]", "null", '"text"'):
+            with open(bridge.STATE_FILE, "w") as f:
+                f.write(junk)
+            self.ticks_go_on(self.make())
+
+    def test_a_session_id_that_is_not_a_string(self):
+        self.b.hook({"hook_event_name": "UserPromptSubmit", "session_id": 42, "cwd": ["a", "list"], "transcript_path": 7})
+        self.assertIn("42", self.b.sessions)
+        self.assertEqual(self.b.sessions["42"]["cwd"], "")
+        self.b.save_state()
+        self.ticks_go_on(self.b)
+        self.ticks_go_on(self.make())
+
+
 class DeviceLinks(unittest.TestCase):
     def device(self):
         d = bridge.Device.__new__(bridge.Device)               # no thread, no real ports
