@@ -8,10 +8,10 @@
 //   node emulator/checks/glyph_fidelity.mjs file.bin [refs.bin]
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { inflateSync } from 'node:zlib';
 import { W, H, emptyAtlas, parseAtlas, draw } from '../glyphs.mjs';
 import { frameTable, MAX_MEAN, MAX_FAR } from './vec_fidelity.mjs';
@@ -22,10 +22,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function buildGlyphCheck() {
   const src = join(ROOT, 'tools', 'glyph_check.cpp'), hdr = join(ROOT, 'firmware', 'src', 'glyphs.h');
-  const exe = join(tmpdir(), 'desk_sage_glyph_check');
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(statSync(src).mtimeMs, statSync(hdr).mtimeMs))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-I', dirname(hdr), src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dirname(hdr), dirname(src)]);
 }
 
 // The references: [u32 frame index][u32 length][zlib of its RGBA], per glyph frame.

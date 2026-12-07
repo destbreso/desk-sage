@@ -288,21 +288,42 @@ def encode(calls):
     return bytes(out) if len(out) < 65536 else None
 
 
-def native(name, header, *more):
-    """tools/<name>.cpp built with the firmware's own firmware/src/<header> (and tools/ for what only the Mac needs,
-    such as tinfl.h), rebuilt when any of them changes."""
-    exe = os.path.join(tempfile.gettempdir(), "desk_" + name)
-    src = os.path.join(ROOT, "tools", name + ".cpp"); hdr = os.path.join(ROOT, "firmware", "src", header)
-    deps = [src, hdr] + [os.path.join(ROOT, "tools", m) for m in more]
-    if not os.path.exists(exe) or os.path.getmtime(exe) < max(map(os.path.getmtime, deps)):
-        subprocess.run(["clang++", "-O2", "-std=c++17", "-I", os.path.dirname(hdr), "-I", os.path.join(ROOT, "tools"), src, "-o", exe], check=True)
+def native(name):
+    """tools/<name>.cpp built with the firmware's own headers (firmware/src, and tools/ for what only the Mac needs, such
+    as tinfl.h). It is kept under a hash of everything it is built from (the compiler, the flags, the source and every
+    header in those folders), never by file dates, so a checkout of other sources never runs it; the key and the folder
+    are emulator/checks/native.mjs's, so the two share their builds."""
+    uid = os.getuid()
+    home = os.path.join(tempfile.gettempdir(), "desk-sage-native-%d" % uid)
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    st = os.lstat(home)
+    if not os.path.isdir(home) or os.path.islink(home) or st.st_uid != uid or st.st_mode & 0o077:   # a shared /tmp
+        sys.exit("%s is not a folder of this user's alone" % home)
+    src = os.path.join(ROOT, "tools", name + ".cpp")
+    includes = [os.path.join(ROOT, "firmware", "src"), os.path.join(ROOT, "tools")]
+    flags = ["-O2", "-std=c++17"]
+    h = hashlib.sha256(subprocess.run(["clang++", "--version"], capture_output=True, check=True).stdout)
+    h.update(("\0%s\0%s\0" % (" ".join(flags), " ".join(os.path.relpath(d, ROOT) for d in includes))).encode())
+    dirs = list(dict.fromkeys([os.path.dirname(src)] + includes))
+    for f in [src] + [os.path.join(d, n) for d in dirs for n in sorted(os.listdir(d)) if n.endswith(".h")]:
+        h.update(os.path.relpath(f, ROOT).encode() + b"\0")
+        with open(f, "rb") as fh: h.update(fh.read())
+        h.update(b"\0")
+    exe = os.path.join(home, "%s-%s" % (name, h.hexdigest()[:16]))
+    if not os.path.exists(exe):
+        part = "%s.%d.part" % (exe, os.getpid())
+        try:
+            subprocess.run(["clang++"] + flags + [a for d in includes for a in ("-I", d)] + [src, "-o", part], check=True)
+            os.replace(part, exe)
+        finally:
+            if os.path.exists(part): os.remove(part)
     return exe
 
 
 def check(frames):
     """How well vec.h redraws each (instructions, rgba): a list of (mean % difference, far pixels, overflowed)."""
     feed = b"".join(struct.pack("<I", len(v)) + v + rgba for v, rgba in frames)
-    res = subprocess.run([native("vec_check", "vec.h")], input=feed, capture_output=True, check=True).stdout.decode().split("\n")
+    res = subprocess.run([native("vec_check")], input=feed, capture_output=True, check=True).stdout.decode().split("\n")
     return [(float(a), int(b), c == "1") for a, b, c in (line.split() for line in res if line)]
 
 
@@ -369,7 +390,7 @@ def check_glyphs(atlas, frames):
     """How well glyphs.h redraws each (glyph frame, rgba) from the atlas: a list of (mean % difference, far pixels)."""
     if not frames: return []
     feed = struct.pack("<I", len(atlas)) + atlas + b"".join(struct.pack("<I", len(g)) + g + rgba for g, rgba in frames)
-    res = subprocess.run([native("glyph_check", "glyphs.h")], input=feed, capture_output=True, check=True).stdout.decode().split("\n")
+    res = subprocess.run([native("glyph_check")], input=feed, capture_output=True, check=True).stdout.decode().split("\n")
     return [(float(a), int(b)) for a, b in (line.split() for line in res if line)]
 
 
@@ -430,7 +451,7 @@ def inflate_back(stored):
         table += struct.pack("<I", off | (kind << 30)); off += len(blob)
     body = bytes(table) + b"".join(b for _, b in stored)
     feed = struct.pack("<IIII", len(stored), 0, len(table), len(body)) + body
-    out = subprocess.run([native("pack_check", "packed.h", "tinfl.h")], input=feed, capture_output=True, check=True).stdout
+    out = subprocess.run([native("pack_check")], input=feed, capture_output=True, check=True).stdout
     got, p = {}, 0
     while p < len(out):
         f, size = struct.unpack_from("<II", out, p); p += 8

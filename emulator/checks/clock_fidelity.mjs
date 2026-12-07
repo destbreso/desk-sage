@@ -10,10 +10,10 @@
 //   node emulator/checks/clock_fidelity.mjs [art.bin] [--browser]
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { W, H, emptyAtlas, parseAtlas, draw } from '../glyphs.mjs';
 import { frameTable } from '../packed.mjs';
 import { newFace, newChange, learn, read, prepare, frame, FRAME_BYTES, FULL, FORM, DISSOLVE, DASH, PARTICLES, RAIN_FALL, DECODE, HOUR, NIGHT_RAIN } from '../clock.mjs';
@@ -24,11 +24,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function buildClockCheck() {
   const src = join(ROOT, 'tools', 'clock_check.cpp'), dir = join(ROOT, 'firmware', 'src');
-  const exe = join(tmpdir(), 'desk_sage_clock_check');
-  const deps = [src, ...['clock.h', 'clock_cells.h', 'glyphs.h'].map(f => join(dir, f))];
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(...deps.map(f => statSync(f).mtimeMs)))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-ffp-contract=off', '-I', dir, src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dir], ['-O2', '-std=c++17', '-ffp-contract=off']);
 }
 
 // the art's atlas, as the .bin stores it, and parsed

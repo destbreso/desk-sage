@@ -7,10 +7,10 @@
 //   node emulator/checks/pack_fidelity.mjs file.bin [--time]
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { frameTable, unpack, prepare, prepared } from '../packed.mjs';
 import { inflate } from '../inflate-node.mjs';
 
@@ -18,10 +18,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function buildPackCheck() {
   const src = join(ROOT, 'tools', 'pack_check.cpp'), hdr = join(ROOT, 'firmware', 'src', 'packed.h'), tinfl = join(ROOT, 'tools', 'tinfl.h');
-  const exe = join(tmpdir(), 'desk_sage_pack_check');
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(...[src, hdr, tinfl].map(p => statSync(p).mtimeMs)))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-I', dirname(hdr), '-I', dirname(tinfl), src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dirname(hdr), dirname(tinfl)]);
 }
 
 function feed(buf) {

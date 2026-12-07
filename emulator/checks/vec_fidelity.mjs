@@ -7,10 +7,10 @@
 //   node emulator/checks/vec_fidelity.mjs [file.bin]        (default: emulator/testcard/testcard.bin)
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { Canvas, W, H } from '../vec.mjs';
 import { frameTable, unpack } from '../packed.mjs';
 import { inflate } from '../inflate-node.mjs';
@@ -20,10 +20,7 @@ export const MAX_MEAN = 2.0, MAX_FAR = 300;
 
 export function buildVecCheck() {
   const src = join(ROOT, 'tools', 'vec_check.cpp'), hdr = join(ROOT, 'firmware', 'src', 'vec.h');
-  const exe = join(tmpdir(), 'desk_sage_vec_check');
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(statSync(src).mtimeMs, statSync(hdr).mtimeMs))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-I', dirname(hdr), src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dirname(hdr), dirname(src)]);
 }
 
 export { frameTable };

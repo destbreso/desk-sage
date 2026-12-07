@@ -8,10 +8,10 @@
 //   node emulator/checks/antenna_fidelity.mjs [file.bin]        (default: firmware/data/sage.bin)
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { Board } from '../board.mjs';
 import { W, H } from '../vec.mjs';
 import { frameTable, unpack } from '../packed.mjs';
@@ -24,11 +24,7 @@ export const STEPS = [0, 1, 6, 12, 18, 24, -2, -7, -15];     // antennaStep(): d
 
 export function buildAntennaCheck() {
   const src = join(ROOT, 'tools', 'antenna_check.cpp'), dir = join(ROOT, 'firmware', 'src');
-  const exe = join(tmpdir(), 'desk_sage_antenna_check');
-  const deps = [src, join(dir, 'vec.h'), join(dir, 'antenna.h')];
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(...deps.map(f => statSync(f).mtimeMs)))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-I', dir, src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dir]);
 }
 
 const hex = (b, n) => n ? Buffer.from(b.subarray(0, n)).toString('hex') : '-';

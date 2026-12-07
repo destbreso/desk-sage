@@ -8,10 +8,9 @@
 //   node emulator/checks/motion_fidelity.mjs
 
 import { execFileSync } from 'node:child_process';
-import { statSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './native.mjs';
 import { Motion } from '../motion.mjs';
 import { GESTURES, Hand } from '../gestures.mjs';
 
@@ -20,11 +19,7 @@ const TOLERANCE = { up: 1e-4, lean: 0.05, slide: 0.05, pitch: 0.05, turn: 0.05 }
 
 export function buildMotionCheck() {
   const src = join(ROOT, 'tools', 'motion_check.cpp'), dir = join(ROOT, 'firmware', 'src');
-  const exe = join(tmpdir(), 'desk_sage_motion_check');
-  const deps = [src, join(dir, 'motion.h')];
-  if (!existsSync(exe) || statSync(exe).mtimeMs < Math.max(...deps.map(f => statSync(f).mtimeMs)))
-    execFileSync('clang++', ['-O2', '-std=c++17', '-I', dir, src, '-o', exe]);
-  return exe;
+  return buildNative(src, [dir]);
 }
 
 // rest, then each gesture with rest after it: "<ms> <dt> <x> <y> <z> <gx> <gy> <gz>"
