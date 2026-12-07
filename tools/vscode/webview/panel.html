@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{css}}">
+<style nonce="{{nonce}}">@font-face { font-family: codicon; src: url("{{codicon}}") format("truetype"); } .nopic { -webkit-mask-image: url("{{silhouette}}"); mask-image: url("{{silhouette}}"); }</style>
+</head>
+<body data-emulator="{{emulator}}">
+<main id="app">
+
+  <section id="welcome" class="welcome" hidden aria-label="Welcome to Desk Sage">
+    <p class="lead">Desk Sage puts what Claude Code and this editor are doing on Sage, a small robot on your desk.</p>
+    <p>It needs Sage's bridge running on this Mac.</p>
+    <button class="native primary" data-command="deskSage.getStarted">Get Started</button>
+    <button class="native secondary" data-command="deskSage.openEmulator">Try It Without a Board</button>
+    <p>No Sage yet? <a href="https://github.com/destbreso/desk-sage/blob/main/docs/BUILD.md">Read how to build one.</a></p>
+  </section>
+
+  <section id="now" class="now" aria-label="Sage now">
+    <div class="live">
+      <div class="glass" id="glass">
+        <canvas id="lcd" width="240" height="240" role="img" aria-label="What Sage shows"></canvas>
+        <div class="nopic" id="nopic" hidden></div>
+        <span class="tag" id="tag"></span>
+      </div>
+      <div class="state">
+        <div class="mood" id="mood">looking for the bridge</div>
+        <div class="shows" id="shows"></div>
+        <div class="chips" id="chips"></div>
+        <div class="more" id="more"></div>
+      </div>
+    </div>
+    <div class="trouble" id="trouble" hidden>
+      <h2 id="troubleTitle"></h2>
+      <p id="troubleText"></p>
+      <div class="row" id="troubleActions"></div>
+    </div>
+    <div id="latelyBox" hidden>
+      <h3 class="sub" id="latelyHead">Lately</h3>
+      <ol class="lately" id="lately" aria-labelledby="latelyHead"></ol>
+    </div>
+  </section>
+
+  <section class="sec" id="doSec" aria-labelledby="doHead">
+    <h2 class="sh"><button class="fold" id="doHead" aria-expanded="true" aria-controls="doBody"><i class="ci chev" aria-hidden="true"></i>Do</button></h2>
+    <div class="body" id="doBody">
+      <div class="row">
+        <button class="btn" id="clock" aria-pressed="false" data-tip="Shows the time on Sage, made of its rain. A twist of the cube does the same."><i class="ci i-watch" aria-hidden="true"></i><span>Clock</span></button>
+        <button class="btn" id="nap" aria-pressed="false" data-tip="Sage sleeps now, until a touch, a move or something that needs you wakes it."><span>Nap</span></button>
+      </div>
+      <div class="row">
+        <div class="combo" id="combo">
+          <i class="ci i-search" aria-hidden="true"></i>
+          <input id="act" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="actList" aria-label="An act to play" placeholder="an act to play" autocomplete="off" spellcheck="false">
+          <span class="count" id="actCount" aria-hidden="true"></span>
+          <button class="drop" id="actDrop" tabindex="-1" aria-label="Show Sage's acts"><i class="ci i-chevron-down" aria-hidden="true"></i></button>
+          <ul id="actList" role="listbox" aria-label="Sage's acts" hidden></ul>
+        </div>
+        <button class="btn primary" id="play" data-tip="Plays the act now, or as soon as the one on screen ends."><i class="ci i-play" aria-hidden="true"></i><span>Play</span></button>
+      </div>
+      <div class="note" id="note" role="status" aria-live="polite"></div>
+      <div class="subrow"><h3 class="sub">Readouts</h3><button class="link" id="clear" data-tip="Clears the lines below."><i class="ci i-clear" aria-hidden="true"></i>clear</button></div>
+      <div class="row">
+        <button class="btn" id="turns" aria-pressed="false" data-tip="The board says every turn on the desk it followed, to read a hand by (its M command)."><span>Turns</span><kbd>M</kbd></button>
+        <button class="btn" id="frames" aria-pressed="false" data-tip="The board says how long each frame took to draw, in microseconds (its D command)."><span>Frames</span><kbd>D</kbd></button>
+      </div>
+      <div class="log" id="log" role="log" aria-label="Readouts from the board" tabindex="0" hidden></div>
+      <div class="legend" id="legend" hidden><span>microseconds to draw a frame</span><span class="a">over 41 ms</span></div>
+    </div>
+  </section>
+
+  <section class="sec" id="setSec" aria-labelledby="setHead">
+    <h2 class="sh"><button class="fold" id="setHead" aria-expanded="false" aria-controls="setBody"><i class="ci chev" aria-hidden="true"></i>Settings<span class="aside" id="setSummary"></span></button></h2>
+    <div class="body" id="setBody" hidden>
+      <div class="set">
+        <span class="k" id="lookLabel">Clock look</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lookLabel" id="look" data-tip="How the clock draws the time. Kept by the board.">
+          <button role="radio" aria-checked="false" data-look="a">stacked</button><button role="radio" aria-checked="false" data-look="b">one line</button><button role="radio" aria-checked="false" data-look="c">segments</button>
+        </div>
+        <label class="k" for="saver">Screen saver</label>
+        <span><input class="num" id="saver" type="number" min="0" max="240" step="1" data-tip="Minutes idle before the clock comes on by itself. Kept by the board."><span class="hint">min idle, 0 for never</span></span>
+        <label class="k" for="tap">Tap sensitivity</label>
+        <span><input class="num" id="tap" type="number" min="0.06" max="3.99" step="0.01" data-tip="How hard a knock must be to count as a tap. The bridge keeps it and gives it to the board each time they connect."><span class="hint">g</span></span>
+        <span class="k" id="mindLabel">Mind</span>
+        <span><button class="sw" id="mind" role="switch" aria-checked="true" aria-labelledby="mindLabel" data-tip="Sage's mind chooses what it does. Off, the board picks for itself."></button><span id="mindWord">on</span></span>
+        <span class="k" id="voiceLabel">Voice</span>
+        <span class="hint"><button class="sw" role="switch" aria-checked="false" aria-disabled="true" aria-labelledby="voiceLabel" data-tip="Sage's voice isn't made yet."></button>not made yet</span>
+        <label class="k" for="slack">Slack letters</label>
+        <span><input class="num" id="slack" type="number" min="1" max="1440" step="1" data-tip="How long a letter from someone you chose stays on Sage, read or not."><span class="hint">min held</span></span>
+      </div>
+      <h3 class="sub" id="tellsHead">The editor tells Sage</h3>
+      <div class="checks" id="tells" role="group" aria-labelledby="tellsHead">
+        <label><input type="checkbox" data-tell="saves">saves</label>
+        <label><input type="checkbox" data-tell="builds">builds and tests</label>
+        <label><input type="checkbox" data-tell="debugging">debugging</label>
+        <label><input type="checkbox" data-tell="git">commits and pushes</label>
+        <label><input type="checkbox" data-tell="errors">errors</label>
+        <label><input type="checkbox" data-tell="taskStarts">tasks starting</label>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot"><i class="ci i-info" aria-hidden="true"></i>Flashing, restoring and updates: the Mac app, later.</footer>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+</main>
+<script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

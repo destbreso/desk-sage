@@ -9,6 +9,7 @@ That covers:
 - everything in `design/`, where Sage is drawn as code;
 - the clock, which is Sage's look and its glyph engine as the board and the emulator run them: `firmware/src/clock.h`, `firmware/src/clock_cells.h`, `emulator/clock.mjs`, `emulator/clock_cells.mjs` and `tools/clock_cells.mjs`, which writes the cells;
 - the frames baked from it, such as `firmware/data/sage.bin` and any clip file;
+- the pictures of the VS Code extension in `tools/vscode/media/`: its icon, Sage's head in one colour and the icon font made from it, and its walkthrough's pictures (`tools/vscode/build/` makes them, and is MIT);
 - its voice and sounds, and whatever the tools in this repository render from them;
 - the pictures and recordings of Sage in `gallery/` and anywhere else in this repository.
 

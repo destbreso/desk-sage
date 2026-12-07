@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Desk Sage's status bar glyph: Sage's head, one colour, 16 px. Sage's silhouette is Sage's art, CC BY-NC-ND 4.0 (LICENSE-ART.md in desk-sage). Written by tools/vscode/build/icons.py. -->
+  <path fill="currentColor" fill-rule="evenodd" d="M4.58 4.50h6.84a3.42 3.42 0 0 1 3.42 3.42v4.32a3.42 3.42 0 0 1 -3.42 3.42h-6.84a3.42 3.42 0 0 1 -3.42 -3.42v-4.32a3.42 3.42 0 0 1 3.42 -3.42zM4.54 5.08h6.93a2.34 2.34 0 0 1 2.34 2.34v5.13a2.34 2.34 0 0 1 -2.34 2.34h-6.93a2.34 2.34 0 0 1 -2.34 -2.34v-5.13a2.34 2.34 0 0 1 2.34 -2.34zM5.21 7.93h0.93a0.70 0.70 0 0 1 0.70 0.70v2.73a0.70 0.70 0 0 1 -0.70 0.70h-0.93a0.70 0.70 0 0 1 -0.70 -0.70v-2.73a0.70 0.70 0 0 1 0.70 -0.70zM9.86 7.93h0.93a0.70 0.70 0 0 1 0.70 0.70v2.73a0.70 0.70 0 0 1 -0.70 0.70h-0.93a0.70 0.70 0 0 1 -0.70 -0.70v-2.73a0.70 0.70 0 0 1 0.70 -0.70z"/>
+  <path fill="currentColor" d="M11.46 2.62h1.00v2.18h-1.00z"/>
+  <circle fill="currentColor" cx="11.96" cy="2.22" r="1.00"/>
+</svg>

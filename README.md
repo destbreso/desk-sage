@@ -64,7 +64,7 @@ python3 tools/buddy_bridge.py --emulator
 
 The first command adds the hooks to your Claude Code settings. It backs them up first, and running it twice changes nothing. Then open http://127.0.0.1:47823/emulator/ and work as usual. While Claude works, Sage shows you what kind of work it is. It reads a page when Claude reads, and sweeps the desk with its light when Claude searches. It types when Claude writes. When Claude sends agents out, little copies of Sage roll off the desk. It looks up when Claude is waiting for you, and reacts to your tests, builds, commits and pushes. A click on it is a tap, and its mind decides what that tap means.
 
-If you work in VS Code, there's a small extension in `tools/vscode`. It tells Sage when you save, build, test, debug, commit or push, and how many errors you have. It never sends your code, a file's name or a command. Its [README](tools/vscode/README.md) says how to install it.
+If you work in VS Code, there's a small extension in `tools/vscode`. It tells Sage when you save, build, test, debug, commit or push, and how many errors you have. It never sends your code, a file's name or a command. It also gives Sage a panel of its own in the sidebar. You see it there as the board shows it, with its mood and what it's playing. You can put the clock on, let it nap, play an act or change a few settings. Sage sits in the status bar too. Its [README](tools/vscode/README.md) says how to install it.
 
 The button at the top cuts the link to the bridge. Use it to watch Sage lose your Mac, carry on alone with its antenna dark, and light up again when the link comes back.
 

@@ -1,10 +1,11 @@
 {
-  "name": "sage-editor",
-  "displayName": "Desk Sage: the editor",
-  "description": "Tells Desk Sage's bridge on this Mac what kind of thing happened in VS Code: a save, a build, a test, a debug session, a commit, a push, the number of errors. Never your code, files or commands.",
-  "version": "0.1.0",
+  "name": "desk-sage",
+  "displayName": "Desk Sage",
+  "description": "Sage on your desk shows what Claude Code and this editor are doing. Its live state, its everyday controls and its settings, in VS Code.",
+  "version": "0.2.0",
   "publisher": "desk-sage",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "icon": "media/icon-128.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/destbreso/desk-sage.git",
@@ -14,7 +15,14 @@
     "vscode": "^1.93.0"
   },
   "categories": [
-    "Other"
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "claude code",
+    "desk",
+    "companion",
+    "robot"
   ],
   "main": "./extension.js",
   "activationEvents": [
@@ -26,7 +34,173 @@
     },
     "virtualWorkspaces": true
   },
+  "scripts": {
+    "vscode:prepublish": "node build/vendor.mjs"
+  },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "deskSage",
+          "title": "Desk Sage",
+          "icon": "media/activity-sage.svg"
+        }
+      ]
+    },
+    "views": {
+      "deskSage": [
+        {
+          "type": "webview",
+          "id": "deskSage.panel",
+          "name": "Desk Sage",
+          "icon": "media/activity-sage.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "deskSage.openPanel",
+        "title": "Open Panel",
+        "category": "Desk Sage",
+        "icon": "$(desk-sage)"
+      },
+      {
+        "command": "deskSage.playAct",
+        "title": "Play Act...",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.clockOn",
+        "title": "Clock On",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.clockOff",
+        "title": "Clock Off",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.nap",
+        "title": "Nap",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.wake",
+        "title": "Wake",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.turnReport",
+        "title": "Show the Turn Report",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.frameLog",
+        "title": "Show the Frame Log",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.mindOff",
+        "title": "Turn the Mind Off",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.mindOn",
+        "title": "Turn the Mind On",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.showLog",
+        "title": "Show the Bridge's Log",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.openSettings",
+        "title": "Open Settings",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.getStarted",
+        "title": "Get Started",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.startBridge",
+        "title": "Start the Bridge",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.installBridge",
+        "title": "Install the Bridge",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.installHooks",
+        "title": "Add Claude Code's Hooks",
+        "category": "Desk Sage"
+      },
+      {
+        "command": "deskSage.openEmulator",
+        "title": "Open the Emulator",
+        "category": "Desk Sage"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "deskSage.clockOn",
+          "when": "!deskSage.clockOn"
+        },
+        {
+          "command": "deskSage.clockOff",
+          "when": "deskSage.clockOn"
+        },
+        {
+          "command": "deskSage.nap",
+          "when": "!deskSage.napping"
+        },
+        {
+          "command": "deskSage.wake",
+          "when": "deskSage.napping"
+        },
+        {
+          "command": "deskSage.mindOff",
+          "when": "deskSage.mind"
+        },
+        {
+          "command": "deskSage.mindOn",
+          "when": "!deskSage.mind"
+        },
+        {
+          "command": "deskSage.startBridge",
+          "when": "!deskSage.bridgeUp"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "deskSage.openSettings",
+          "when": "view == deskSage.panel",
+          "group": "navigation"
+        },
+        {
+          "command": "deskSage.showLog",
+          "when": "view == deskSage.panel"
+        },
+        {
+          "command": "deskSage.getStarted",
+          "when": "view == deskSage.panel"
+        }
+      ]
+    },
+    "icons": {
+      "desk-sage": {
+        "description": "Sage, Desk Sage's robot",
+        "default": {
+          "fontPath": "./media/desk-sage.woff",
+          "fontCharacter": "\\E001"
+        }
+      }
+    },
     "configuration": {
       "title": "Desk Sage",
       "properties": {
@@ -35,13 +209,118 @@
           "default": true,
           "description": "Tell Desk Sage's bridge what kind of thing happens in the editor."
         },
+        "deskSage.tell.saves": {
+          "type": "boolean",
+          "default": true,
+          "description": "A file saved (only that it was, never which).",
+          "scope": "application"
+        },
+        "deskSage.tell.builds": {
+          "type": "boolean",
+          "default": true,
+          "description": "A task or a terminal command ending: a build, a test or any that failed, and whether it worked (never its name or the command).",
+          "scope": "application"
+        },
+        "deskSage.tell.debugging": {
+          "type": "boolean",
+          "default": true,
+          "description": "A debug session starting and ending.",
+          "scope": "application"
+        },
+        "deskSage.tell.git": {
+          "type": "boolean",
+          "default": true,
+          "description": "A commit through VS Code, and a push as git's state shows it (never the branch).",
+          "scope": "application"
+        },
+        "deskSage.tell.errors": {
+          "type": "boolean",
+          "default": true,
+          "description": "The number of errors in the Problems panel, when it changes (never their text).",
+          "scope": "application"
+        },
+        "deskSage.tell.taskStarts": {
+          "type": "boolean",
+          "default": false,
+          "description": "A task starting, a build or a test or other.",
+          "scope": "application"
+        },
         "deskSage.port": {
           "type": "number",
           "default": 47823,
           "scope": "machine",
           "description": "The port of Desk Sage's bridge on this Mac (127.0.0.1)."
+        },
+        "deskSage.checkout": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Your checkout of desk-sage, for Get Started's steps, when the bridge's install hasn't said where it is."
         }
       }
-    }
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get Started with Desk Sage",
+        "description": "Sage on your desk shows what Claude Code and this editor are doing.",
+        "steps": [
+          {
+            "id": "bridge",
+            "title": "Run Sage's bridge on this Mac",
+            "description": "The bridge talks to Sage, by USB or Wi-Fi, and listens to Claude Code and this editor. You install it once, as a login item.\n[Install the Bridge](command:deskSage.installBridge)",
+            "media": {
+              "image": "media/walkthrough/bridge.png",
+              "altText": "Sage waiting on its desk"
+            },
+            "completionEvents": [
+              "onContext:deskSage.bridgeUp"
+            ]
+          },
+          {
+            "id": "hooks",
+            "title": "Let Claude Code tell it what it does",
+            "description": "Claude Code's hooks tell the bridge the kind of thing it's doing, never what.\n[Add the Hooks](command:deskSage.installHooks)",
+            "media": {
+              "image": "media/walkthrough/hooks.png",
+              "altText": "Sage reading a page of light"
+            },
+            "completionEvents": [
+              "onContext:deskSage.hooksInstalled"
+            ]
+          },
+          {
+            "id": "find",
+            "title": "Find Sage",
+            "description": "Plug it in by USB, or pair it on Wi-Fi once. No board yet? The emulator plays the very same frames in a page.\n[Open the Emulator](command:deskSage.openEmulator)",
+            "media": {
+              "image": "media/walkthrough/find.png",
+              "altText": "Sage hopping hello"
+            },
+            "completionEvents": [
+              "onContext:deskSage.boardConnected"
+            ]
+          },
+          {
+            "id": "editor",
+            "title": "Choose what this editor tells it",
+            "description": "Saves, builds and tests, debugging, commits and pushes, errors. Only the kind of thing, never your code or a file's name.\n[Open Settings](command:deskSage.openSettings)",
+            "media": {
+              "image": "media/walkthrough/editor.png",
+              "altText": "Sage typing on a screen of light"
+            },
+            "completionEvents": [
+              "onCommand:deskSage.openSettings",
+              "onSettingChanged:deskSage.tell.saves",
+              "onSettingChanged:deskSage.tell.builds",
+              "onSettingChanged:deskSage.tell.debugging",
+              "onSettingChanged:deskSage.tell.git",
+              "onSettingChanged:deskSage.tell.errors",
+              "onSettingChanged:deskSage.tell.taskStarts"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

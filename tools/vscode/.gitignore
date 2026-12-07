@@ -1,0 +1,4 @@
+# written at packaging by build/vendor.mjs (npm run vscode:prepublish), from the emulator and the mind
+webview/emulator/
+webview/acts.json
+*.vsix

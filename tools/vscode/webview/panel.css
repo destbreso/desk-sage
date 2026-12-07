@@ -1,0 +1,175 @@
+/* The Desk Sage panel: VS Code's own colours for the theme it is in, with the site's terminal look borrowed (monospace,
+   Sage's green and the amber, sharp corners). Focus keeps VS Code's focus colour, as every other control in the editor;
+   the green says what is on, the amber what needs a look. */
+:root {
+  --mono: var(--vscode-editor-font-family, Menlo, monospace);
+  --ui: var(--vscode-font-family, -apple-system, system-ui, sans-serif);
+  --fg: var(--vscode-foreground);
+  --dim: var(--vscode-descriptionForeground);
+  --faint: color-mix(in srgb, var(--vscode-foreground) 42%, transparent);
+  --line: var(--vscode-sideBarSectionHeader-border, color-mix(in srgb, var(--vscode-foreground) 14%, transparent));
+  --input: var(--vscode-input-background);
+  --inputline: var(--vscode-input-border, color-mix(in srgb, var(--vscode-foreground) 22%, transparent));
+  --focus: var(--vscode-focusBorder);
+  --hover: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 9%, transparent));
+  --press: var(--vscode-toolbar-activeBackground, color-mix(in srgb, var(--vscode-foreground) 16%, transparent));
+  --log: color-mix(in srgb, var(--vscode-sideBar-background, #181818) 70%, #000);
+  --g: #a0e299; --gtext: #a0e299; --gink: #0d1a0f; --amber: #ffb347; --amberbg: rgba(255, 179, 71, .10);
+}
+body.vscode-light { --g: #3f9f5a; --gtext: #1f7a3d; --gink: #ffffff; --amber: #a65f00; --amberbg: rgba(166, 95, 0, .08); --log: #ffffff; }
+body.vscode-high-contrast { --g: #a0e299; --gtext: #a0e299; --gink: #000000; --amber: #ffb347; --line: var(--vscode-contrastBorder); --inputline: var(--vscode-contrastBorder); }
+body.vscode-high-contrast-light { --g: #1f7a3d; --gtext: #1f5c2e; --gink: #ffffff; --amber: #7a4600; --line: var(--vscode-contrastBorder); --inputline: var(--vscode-contrastBorder); --log: #ffffff; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: var(--vscode-sideBar-background); color: var(--fg); font: 12px/1.5 var(--mono); -webkit-font-smoothing: antialiased; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; }
+:focus { outline: none; }
+:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+
+/* codicons, from VS Code's own font */
+.ci { font: normal normal normal 16px/1 codicon; display: inline-block; vertical-align: -3px; text-rendering: auto; -webkit-font-smoothing: antialiased; user-select: none; }
+.i-watch::before { content: "\eb7c"; } .i-search::before { content: "\ea6d"; } .i-chevron-down::before { content: "\eab4"; } .i-play::before { content: "\eb2c"; }
+.i-check::before { content: "\eab2"; } .i-warning::before { content: "\ea6c"; } .i-loading::before { content: "\eb19"; } .i-clear::before { content: "\eabf"; }
+.i-info::before { content: "\ea74"; } .i-plug::before { content: "\eb2d"; } .i-radio-tower::before { content: "\eb34"; } .i-debug-disconnect::before { content: "\ead0"; }
+.i-circle-slash::before { content: "\eabd"; } .i-output::before { content: "\eb9d"; } .i-desktop::before { content: "\ea7a"; }
+.spin { animation: spin 1.2s steps(12) infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .note.fade { transition: none; } }
+
+/* the first run */
+.welcome { padding: 8px 20px 16px; font: 13px/1.5 var(--ui); }
+.welcome .lead { color: var(--fg); }
+.welcome p { color: var(--dim); margin: 8px 0; }
+.native { display: block; width: 100%; height: 26px; border: 1px solid var(--vscode-button-border, transparent); margin: 0 0 8px; font: 13px var(--ui); cursor: pointer; }
+.native.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.native.primary:hover { background: var(--vscode-button-hoverBackground); }
+.native.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.native.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.welcome a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+.welcome a:hover { text-decoration: underline; }
+
+/* Sage now */
+.now { padding: 10px 14px 12px 20px; }
+.live { display: flex; gap: 12px; }
+.glass { width: 128px; height: 128px; flex: none; background: #000; border: 1px solid var(--inputline); position: relative; overflow: hidden; }
+.glass canvas { width: 126px; height: 126px; display: block; }
+.glass .nopic { position: absolute; inset: 0; background: #3a3a3a; -webkit-mask-size: 64px; mask-size: 64px; -webkit-mask-position: center; mask-position: center; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+.glass .tag { position: absolute; left: 0; bottom: 0; font-size: 10px; line-height: 15px; color: #a0e299; background: rgba(0, 0, 0, .72); padding: 0 6px 0 5px; }
+.glass .tag::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #a0e299; margin-right: 4px; vertical-align: 1px; }
+.glass.off .tag { color: #8a8a8a; } .glass.off .tag::before { background: #555; }
+.glass.off canvas { opacity: .55; }
+.state { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mood { font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; }
+.mood.a { color: var(--amber); } .mood.dim { color: var(--dim); font-size: 13px; }
+.shows { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shows b { font-weight: 400; color: var(--gtext); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.chip { height: 20px; border: 1px solid var(--inputline); padding: 0 6px; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
+.chip .ci { font-size: 12px; vertical-align: 0; }
+.chip.g { color: var(--gtext); border-color: color-mix(in srgb, var(--g) 55%, transparent); }
+.chip.a { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 55%, transparent); background: var(--amberbg); }
+.bat { width: 32px; height: 6px; border: 1px solid var(--inputline); position: relative; display: inline-block; }
+.bat i { position: absolute; inset: 0 auto 0 0; background: var(--g); }
+.bat.low i { background: var(--amber); }
+.more { color: var(--dim); font-size: 11px; }
+.trouble h2 { margin: 12px 0 4px; font: 600 13px var(--ui); }
+.trouble p { margin: 0 0 10px; color: var(--dim); font: 12px/1.5 var(--ui); }
+.sub { font: 600 10px/1 var(--ui); letter-spacing: .06em; color: var(--dim); margin: 12px 0 5px; text-transform: uppercase; }
+.lately { list-style: none; margin: 0; padding: 0; font-size: 11.5px; }
+.lately li { display: grid; grid-template-columns: 58px 1fr; column-gap: 8px; }
+.lately .t { color: var(--faint); }
+.lately .w { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lately .w b { font-weight: 400; color: var(--gtext); } .lately .w s { text-decoration: none; color: var(--faint); } .lately .w em { font-style: normal; color: var(--dim); }
+
+/* sections, folded and open, as VS Code's own */
+.sec { border-top: 1px solid var(--line); }
+.sh { margin: 0; }
+.fold { width: 100%; height: 22px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 4px; background: none; border: none; cursor: pointer; font: 700 11px/1 var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--vscode-sideBarSectionHeader-foreground, var(--fg)); }
+.fold:hover { background: var(--hover); }
+.fold:focus-visible { outline-offset: -1px; }
+.fold .chev::before { content: "\eab6"; } .fold[aria-expanded="true"] .chev::before { content: "\eab4"; }
+.fold .ci { vertical-align: 0; }
+.fold .aside { margin-left: auto; font: 400 11px var(--mono); letter-spacing: 0; text-transform: none; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body { padding: 4px 14px 12px 20px; }
+
+/* controls */
+.row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.btn { background: transparent; border: 1px solid var(--inputline); height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; font: 12px var(--mono); color: var(--fg); }
+.btn .ci { font-size: 14px; vertical-align: 0; }
+.btn:hover { background: var(--hover); }
+.btn:active { background: var(--press); }
+.btn[aria-pressed="true"] { border-color: var(--g); color: var(--gtext); }
+.btn.primary { background: var(--g); border-color: var(--g); color: var(--gink); }
+.btn.primary:hover { background: color-mix(in srgb, var(--g) 88%, var(--fg)); }
+.btn.waiting { color: var(--dim); }
+.btn.done { border-color: var(--g); color: var(--gtext); }
+.btn.failed { border-color: var(--amber); color: var(--amber); background: var(--amberbg); }
+.btn[aria-disabled="true"], .combo.disabled, .num:disabled, .sw[aria-disabled="true"] { opacity: .45; cursor: default; }
+.btn[aria-disabled="true"]:hover { background: transparent; }
+.btn.primary[aria-disabled="true"]:hover { background: var(--g); }
+kbd { font: 11px var(--mono); color: var(--faint); }
+.combo { flex: 1; min-width: 0; height: 26px; border: 1px solid var(--inputline); background: var(--input); display: flex; align-items: center; gap: 6px; padding: 0 2px 0 8px; position: relative; }
+.combo:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
+.combo .ci { color: var(--dim); font-size: 14px; vertical-align: 0; }
+.combo input { flex: 1; min-width: 0; background: transparent; border: none; color: var(--vscode-input-foreground, var(--fg)); font: 12px var(--mono); padding: 0; }
+.combo input::placeholder { color: var(--faint); }
+.combo input:focus-visible { outline: none; }
+.combo .count { color: var(--faint); font-size: 11px; white-space: nowrap; }
+.combo .drop { background: none; border: none; padding: 0 4px; height: 24px; cursor: pointer; }
+.combo ul { position: absolute; left: -1px; right: -1px; top: 25px; z-index: 4; margin: 0; padding: 0; list-style: none; max-height: 196px; overflow-y: auto; background: var(--vscode-dropdown-background, var(--input)); border: 1px solid var(--focus); border-top: none; font-size: 11.5px; }
+.combo li { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.combo li b { font-weight: 400; color: var(--gtext); }
+.combo li .hint { margin-left: 6px; }
+.combo li[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--focus) 30%, transparent)); color: var(--vscode-list-activeSelectionForeground, var(--fg)); }
+.combo li:hover { background: var(--vscode-list-hoverBackground, var(--hover)); }
+.note { font-size: 11px; color: var(--dim); display: flex; align-items: flex-start; gap: 5px; min-height: 17px; opacity: 1; }
+.note.fade { opacity: 0; transition: opacity .6s ease; }
+.note.done { color: var(--gtext); } .note.failed { color: var(--amber); }
+.note .ci { font-size: 13px; vertical-align: 0; margin-top: 1px; }
+.subrow { display: flex; justify-content: space-between; align-items: baseline; margin-top: 12px; }
+.subrow .sub { margin: 0 0 5px; }
+.link { background: none; border: none; cursor: pointer; color: var(--faint); font: 10.5px var(--mono); padding: 0; display: inline-flex; gap: 4px; align-items: center; }
+.link .ci { font-size: 12px; vertical-align: 0; }
+.link:hover { color: var(--fg); }
+.log { background: var(--log); border: 1px solid var(--line); padding: 5px 8px; font-size: 10.5px; line-height: 1.6; color: var(--dim); white-space: pre; overflow: auto; height: 104px; }
+.log .slow { color: var(--amber); } .log .last { color: var(--fg); }
+.legend { font-size: 10.5px; color: var(--faint); margin-top: 3px; display: flex; justify-content: space-between; }
+.legend .a { color: var(--amber); }
+
+/* settings */
+.set { display: grid; grid-template-columns: 112px 1fr; row-gap: 8px; column-gap: 10px; align-items: center; font-size: 11.5px; }
+.set .k { color: var(--dim); }
+.seg { display: inline-flex; }
+.seg button { border: 1px solid var(--inputline); background: transparent; height: 22px; padding: 0 7px; margin-right: -1px; color: var(--dim); font: 11px var(--mono); cursor: pointer; }
+.seg button[aria-checked="true"] { border-color: var(--g); color: var(--gtext); position: relative; z-index: 1; }
+.seg button:hover { background: var(--hover); }
+.seg button:focus-visible { position: relative; z-index: 2; }
+.num { width: 50px; height: 22px; border: 1px solid var(--inputline); background: var(--input); color: var(--vscode-input-foreground, var(--fg)); font: 11.5px var(--mono); padding: 0 6px; margin-right: 6px; }
+.num:focus { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
+.num.failed { border-color: var(--amber); }
+.hint { color: var(--faint); font-size: 10.5px; }
+.sw { width: 28px; height: 14px; border: 1px solid var(--g); display: inline-block; position: relative; vertical-align: -2px; margin-right: 6px; background: transparent; padding: 0; cursor: pointer; }
+.sw::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; background: var(--g); }
+.sw[aria-checked="false"] { border-color: var(--inputline); }
+.sw[aria-checked="false"]::after { right: auto; left: 2px; background: var(--faint); }
+.checks { display: grid; grid-template-columns: 1fr 1fr; row-gap: 4px; column-gap: 6px; font-size: 11.5px; }
+.checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.checks input { appearance: none; -webkit-appearance: none; width: 12px; height: 12px; margin: 0; border: 1px solid var(--inputline); background: transparent; display: inline-grid; place-content: center; cursor: pointer; }
+.checks input:checked { background: var(--g); border-color: var(--g); }
+.checks input:checked::before { content: "\eab2"; font: 11px/1 codicon; color: var(--gink); }
+.checks input:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+
+.foot { color: var(--faint); font-size: 10.5px; padding: 9px 14px 12px 20px; border-top: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
+.foot .ci { font-size: 12px; vertical-align: 0; }
+
+/* the tooltip: VS Code's hover, in plain words */
+.tip { position: fixed; z-index: 10; max-width: 240px; padding: 5px 8px; font: 12px/1.45 var(--ui); color: var(--vscode-editorHoverWidget-foreground, var(--fg));
+  background: var(--vscode-editorHoverWidget-background, var(--input)); border: 1px solid var(--vscode-editorHoverWidget-border, var(--inputline)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .36)); pointer-events: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* the filled button keeps its ink through its states */
+.btn.primary.waiting { color: var(--gink); opacity: .75; }
+.btn.primary.done { color: var(--gink); }
+.btn.primary.failed { background: var(--amber); border-color: var(--amber); color: var(--gink); }
+.num::-webkit-inner-spin-button, .num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
