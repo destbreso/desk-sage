@@ -109,6 +109,10 @@
     },
     /** the board under them, from cell (c0, r0) to (c1, r1), the cells' corner at (x, z): a hologram's grid on the
      *  desk (design/sage-holo.js), and when `projected` Sage throws it there from its lens */
+    /** its lens a searchlight on the desk (sheet 28): the beam from its lens to a spot at (x, z), `on` 0 to 1 */
+    beam(S, th, cam) {
+      if (th.eye && (th.on ?? 1) > 0) S.custom({ w: [th.x, 1, th.z ?? 0], bias: 160, draw(g) { SageHolo.beam(g, cam, th, th.eye); } });
+    },
     board(S, th, cam) {
       S.custom({ w: [th.x, 0, th.z ?? 0], bias: -9e5, draw(g) { SageHolo.board(g, cam, th, th.projected ? th.eye : null, th.t || 0); } });
     },

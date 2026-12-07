@@ -24,7 +24,7 @@
     // (a camera a little above it by default, so the desk and what lies on it read)
     tilt: 0.12, orbit: 0, zoom: 1, camX: 0, camY: 0, things: null, bar: 0, footSide: 1, squash: 0, antennaBend: 0, bow: 0,
     mood: "calm", look: [0, 0], shut: 0, squeezed: false, eyes: null, antenna: 0.7,
-    book: 0, page: 0, light: 0, charger: 0, signal: 0, rise: 0, burst: 0, hearts: 0, amber: false, holo: null, projecting: 0, flare: 0, shutter: 1, offline: 0, relink: 0,
+    book: 0, page: 0, light: 0, charger: 0, signal: 0, rise: 0, burst: 0, hearts: 0, amber: false, holo: null, holos: null, projecting: 0, flare: 0, shutter: 1, offline: 0, relink: 0,
   };
 
   /**
@@ -278,7 +278,9 @@
     const head = hip.then([0, 2 + 32 * sv + 8 - p.nod, 0], mul(rotY(p.headYaw), mul(rotZ(-p.roll), rotX(p.bow))));
     const hpt = (x, y, z) => head.at([x, y, z]);
     // its lens, on the top of its head near the front right corner, and how lit it is
-    const eye = hpt(24 * hz, 62 * hv, 18 * hz), lit = Math.max(p.projecting || 0, p.holo ? Math.min(1, (p.holo.open ?? 1) / 0.3) : 0);
+    // (`holos`: several at once, as its copies on the desk; one that has left the lens does not light it)
+    const litBy = (h) => (h && !h.noCone ? Math.min(1, (h.open ?? 1) / 0.3) : 0);
+    const eye = hpt(24 * hz, 62 * hv, 18 * hz), lit = Math.max(p.projecting || 0, litBy(p.holo), ...(p.holos || []).map(litBy));
     S.box({ f: head, c: [0, 31 * hv, 0], W: 76 * hz, H: 62 * hv, D: 58 * hz, r: 19, tones: SHELL, spec: 0.6,
       faces: {
         front(gg, w, h) {
@@ -338,6 +340,7 @@
     if (p.hearts) mark(hpt(22, 62 * hv + 18, -10), (gg, x, y, kk) => floatingHearts(gg, x, y, kk, p.hearts));
     // what it projects, from its lens (design/sage-holo.js), and the lens's light seen from wherever the camera is
     if (p.holo && window.SageHolo) SageHolo.add(S, cam, p.holo, eye, t);
+    if (p.holos && window.SageHolo) for (const h of p.holos) SageHolo.add(S, cam, h, eye, t);
     if (lit > 0) S.custom({ w: eye, bias: 400, draw(gg) { const e = cam.at(eye); for (const [r, a] of [[7, 0.14], [3.5, 0.35], [1.4, 0.9]]) { gg.globalAlpha = a * lit; gg.fillStyle = r < 2 ? "#e8ffe4" : T.green; gg.beginPath(); gg.arc(e[0], e[1], r * e[3], 0, Math.PI * 2); gg.fill(); } gg.globalAlpha = 1; } });
     // its lens flaring until its light fills the screen, as a hologram is about to take it
     // (everything going dark round it, rings of its light going out from the lens, and its core blazing)

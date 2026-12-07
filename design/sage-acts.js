@@ -523,6 +523,109 @@
   glyphAct("glyph_think", 176, (t) => ({ ...idleAt(0), headYaw: 0.15, look: [0.25, -0.5], bow: -0.12, antenna: 1, mood: t >= 138 ? "happy" : "calm", shut: blink(t, 140),
     glyph: { rain: 0.3, think: q(ease(seg(t, 16, 36)) * (1 - ease(seg(t, 120, 136))), 0.05), pulse: t >= 60 && t < 84 ? q(seg(t, 60, 84), 0.05) : t >= 136 && t < 160 ? q(seg(t, 136, 160), 0.05) : 0 } }));
 
+  // ── what Claude Code is doing, kind by kind (sheet 28): reading, searching, writing, running, delegating, thinking ──
+  // At home in the working mood: each starts from its book and settles back into it, so the working loop is only the
+  // breath between them. Its head is up in all but one: what it works on is thrown from its lens.
+  const work0 = loopAt.working(0);
+  const workAct = (name, ticks, poseAt) => act(name, ticks, settled(ticks, (t) => ({ book: 0, light: 0, ...poseAt(t) }), 10, 14, work0), "auto", "working");
+  /** a hologram's switch in a work act: it turns to where it throws it, the picture opens, and closes before it turns back */
+  const opening = (t, ticks) => ({ open: q(Math.min(seg(t, 12, 28), 1 - seg(t, ticks - 38, ticks - 24)), 0.04), turn: ease(seg(t, 4, 14)) * (1 - ease(seg(t, ticks - 24, ticks - 14))) });
+  const toward = (P, turn) => Object.fromEntries(Object.entries(P).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => q(x * turn, 0.01)) : k === "camX" || k === "zoom" || k === "tilt" ? v : q(v * turn, 0.01)]));
+  const AIR = PLACE.air.pose, SCREEN = { headYaw: 0.45, bow: 0.14, look: [0.5, 0.3], camX: 36, zoom: 0.8, tilt: 0.26 };
+
+  // reading: a page held up in the air beside its head, its eyes going along each line and back, a little nod at the
+  // end of each, the page scrolling on
+  workAct("holo_read", 156, (t) => {
+    const { open, turn } = opening(t, 156), r = Math.max(0, t - 30) / 20, line = Math.floor(r), col = r - line;
+    const nod = col < 0.18 && t > 50 ? Math.sin((Math.PI * col) / 0.18) : 0;
+    return { ...toward(AIR, turn), look: [q((0.15 + 0.6 * col) * turn, 0.01), q((-0.2 + 0.05 * Math.min(line, 3)) * turn, 0.01)], bow: q((-0.04 + 0.05 * nod) * turn, 0.01), antenna: 0.8,
+      mood: t > 96 && t < 124 ? "curious" : "calm", shut: blink(t, 70),
+      holo: open > 0 ? { kind: "page", place: "air", at: [90, 114, 4], w: 60, h: 56, open, scroll: q(Math.max(0, r - 3), 0.05), line, col: t < 30 ? 0 : q(col, 0.05) } : null };
+  });
+  // reading, with its book: it looks up and away between pages, thinking about what it read, and back down
+  workAct("read_lookup", 132, (t) => {
+    const up = ease(seg(t, 44, 58)) * (1 - ease(seg(t, 94, 108)));
+    return { crouch: 2, book: 1, light: q(1 - up, 0.05), page: t >= 24 && t < 40 ? q(seg(t, 24, 40), 0.125) : 0, bow: q(0.28 - 0.42 * up, 0.01), look: [q(0.4 * up, 0.01), q(0.55 - 0.95 * up, 0.01)],
+      headYaw: q(0.28 * up, 0.01), roll: q(0.07 * up * Math.sin(Math.PI * seg(t, 58, 94)), 0.01), antenna: q(0.8 + 0.2 * up, 0.05), mood: up > 0.5 ? "curious" : "calm", shut: blink(t, 76) };
+  });
+  // searching: its lens a searchlight swept across the desk, its head turning with it; files light as the beam passes,
+  // and one keeps its light: found, it leans in, curious, then pleased
+  const FILES = [[1, 1], [3, 3], [2, 0], [5, 2], [6, 0], [8, 3], [9, 1], [10, 3], [0, 3], [4, 1], [7, 2]], FOUND = [9, 1], FX = -66, FZ = 82, FS = 12;
+  const beamAt = (t) => ({ x: -58 + 116 * ease(seg(t, 18, 104)) - 8 * ease(seg(t, 104, 118)), z: 50 + 12 * Math.sin(t / 9) * (1 - seg(t, 100, 112)) });
+  workAct("search_beam", 156, (t) => {
+    const b = beamAt(t), on = ease(seg(t, 8, 18)) * (1 - ease(seg(t, 128, 140))), k = ease(seg(t, 0, 14)) * (1 - ease(seg(t, 140, 155))), found = t >= 108, aim = Math.atan2(b.x, b.z + 20);
+    const cells = FILES.map(([c, r]) => {
+      const lit = on > 0.3 && Math.hypot(FX + c * FS - b.x, FZ - r * FS - b.z) < 16, it = found && c === FOUND[0] && r === FOUND[1];
+      return [c, r, q((it || lit ? 1 : 0.55) * k, 0.05), it || lit ? "lit" : "green", it ? q(1.5 + Math.sin(t / 3), 0.25) : 0];
+    });
+    return { tilt: 0.5, camY: -20, zoom: 0.86, headYaw: q(Math.max(-0.9, Math.min(0.9, aim * 1.1)) * on, 0.01), bow: q(0.2 * on, 0.01),
+      look: [q(0.45 * Math.sign(aim) * Math.min(1, Math.abs(aim) * 1.5) * on, 0.01), q(0.45 * on, 0.01)], projecting: q(on, 0.05),
+      mood: found ? (t > 124 ? "happy" : "curious") : "calm", antenna: found ? 1 : 0.75, lean: found ? q(0.05 * ease(seg(t, 108, 118)) * (1 - ease(seg(t, 132, 142))), 0.01) : 0,
+      ...(t >= 124 && t < 146 ? hop(t, 130, 9, 4) : {}), shut: blink(t, 44),
+      things: [{ kind: "board", x: FX, z: FZ, size: FS, c0: 0, r0: 0, c1: 10, r1: 3, alpha: q(0.1 * k, 0.01) }, { kind: "cells", x: FX, z: FZ, size: FS, cells },
+        ...(on > 0.02 ? [{ kind: "beam", x: q(b.x, 0.5), z: q(b.z, 0.5), on: q(on, 0.05) }] : [])] };
+  });
+  // writing: a screen of light standing on the desk, lines typed in with a block cursor, its head bobbing a little with
+  // the keys; an edit strikes a line in amber and types its new one in its place; a nod when it is done
+  workAct("holo_write", 156, (t) => {
+    const { open, turn } = opening(t, 156), typed = (at, len = 14) => q(clamp01((t - at) / len), 0.05), rows = [];
+    for (let k = 0; k < 4; k++) rows.push([k, typed(28 + k * 15)]);
+    if (t >= 92) { rows[2] = [2, q(Math.min(1, (t - 92) / 8), 0.05), "struck"]; rows.splice(3, 0, [12, typed(104, 16), "new"]); }
+    const typing = rows.some(([, u, tone]) => u > 0 && u < 1 && tone !== "struck"), key = typing ? Math.sin(t * 1.6) : 0, cur = rows.filter(([, u]) => u > 0).length;
+    const nod = t >= 124 && t < 140 ? 0.1 * Math.sin(Math.PI * seg(t, 124, 140)) : 0;
+    return { ...toward(SCREEN, turn), bow: q((0.14 + 0.025 * key) * turn + nod, 0.01), look: [q((0.35 + 0.2 * (cur % 2)) * turn, 0.01), q(0.25 * turn, 0.01)],
+      antenna: typing ? (Math.floor(t / 4) % 2 ? 0.95 : 0.7) : 0.8, mood: t >= 126 ? "content" : "calm",
+      holo: open > 0 ? { kind: "typed", place: "desk", at: [80, 0, 24], w: 72, h: 74, open, rows, typing } : null };
+  });
+  // running a command: a terminal in the air, the website's prompt and the command typed, its output in bursts, a band
+  // going along the track while it runs; its antenna blinks with each burst, and halfway it glances back at you, on it
+  const OUT_AT = [44, 50, 53, 58, 70, 74, 76, 79, 92, 98, 101, 104, 116, 119, 122];
+  workAct("holo_term", 156, (t) => {
+    const { open, turn } = opening(t, 156), out = OUT_AT.filter((a) => t >= a).length, burst = OUT_AT.some((a) => t >= a && t < a + 3);
+    const glance = t >= 82 && t < 104 ? Math.sin(Math.PI * seg(t, 82, 104)) : 0;
+    return { ...toward(AIR, turn), headYaw: q(0.4 * turn * (1 - 0.95 * glance), 0.01), look: [q(0.5 * turn * (1 - glance), 0.01), q(-0.1 * turn, 0.01)], antenna: burst ? 1 : 0.6,
+      mood: glance > 0.5 ? "happy" : "calm", lean: q(-0.03 * turn, 0.01), shut: blink(t, 130),
+      holo: open > 0 ? { kind: "term", place: "air", at: [92, 112, 4], w: 70, h: 54, open, cmd: q(seg(t, 28, 40), 0.05), out, band: q(0.5 - 0.5 * Math.cos(Math.max(0, t - 40) / 9), 0.02) } : null };
+  });
+  // delegating: it bows its lens to the desk and throws small copies of itself there, one for each agent sent out (one,
+  // two or three); they turn and roll off to the sides, switching off as they go, and it watches them go, waving its
+  // antenna, then nods
+  const COPIES = [{ at: 14, x: 58, z: 24, to: [200, 24] }, { at: 24, x: -58, z: 24, to: [-200, 24] }, { at: 34, x: 96, z: -40, to: [230, -110] }];
+  const copyAt = (c, t) => {
+    const d = c.at * 0.6, u = ease(seg(t, 58 + d, 118 + d)), w = ease(seg(t, 50 + d, 60 + d)), side = Math.atan2(c.to[0] - c.x, c.to[1] - c.z);
+    return { kind: "self", place: "desk", base: "ring", at: [q(c.x + (c.to[0] - c.x) * u * u, 0.5), 0, q(c.z + (c.to[1] - c.z) * u * u, 0.5)], w: 28, h: 38,
+      open: q(Math.min(seg(t, c.at, c.at + 16), 1 - seg(t, 104 + d, 120 + d)), 0.04), turn: q(((t - c.at) / 20) * (1 - w) + side * w, 0.02), noCone: u > 0.02 };
+  };
+  for (const [name, n] of [["holo_delegate", 1], ["holo_delegate_two", 2], ["holo_delegate_three", 3]])
+    workAct(name, 168, (t) => {
+      const lead = n === 1 ? 0 : n === 2 ? (t < 90 ? 0 : 1) : t < 80 ? 0 : t < 105 ? 1 : 2, follow = [0.55, -0.6, 0.75][lead];
+      const looking = ease(seg(t, 52, 64)) * (1 - ease(seg(t, 136, 150))), throwing = ease(seg(t, 6, 14)) * (1 - ease(seg(t, 46, 56))), copies = COPIES.slice(0, n).map((c) => copyAt(c, t)).filter((h) => h.open > 0);
+      return { tilt: 0.34, zoom: 0.8, camY: -8, bow: q(t >= 140 && t < 160 ? 0.18 * Math.sin(Math.PI * seg(t, 140, 156)) : 0.24 * throwing + 0.05 * looking, 0.01),
+        look: [q(0.6 * Math.sign(follow) * looking, 0.01), q(0.45 * throwing + 0.15 * looking, 0.01)], headYaw: q(follow * looking + 0.1 * throwing, 0.01), projecting: q(throwing, 0.05),
+        antennaBend: t >= 64 && t < 112 ? q(Math.sin((t - 64) / 3.2) * 0.45 * (1 - seg(t, 96, 112)), 0.02) : 0, antenna: t >= 60 ? 1 : 0.8, mood: t >= 112 ? "happy" : "calm",
+        holos: copies.length ? copies : null };
+    });
+  // an agent back: a copy rolls in from the side, its light caught by the lens, and folds into it; it nods
+  workAct("holo_return", 104, (t) => {
+    const u = ease(seg(t, 10, 58)), look = ease(seg(t, 4, 14)) * (1 - ease(seg(t, 80, 92))), open = q(Math.min(seg(t, 8, 16), 1 - seg(t, 52, 62)), 0.04);
+    return { tilt: 0.34, zoom: 0.8, camY: -8, headYaw: q(0.55 * look * (1 - 0.6 * u), 0.01), look: [q(0.5 * look * (1 - 0.5 * u), 0.01), q(0.3 * look, 0.01)],
+      bow: q(0.12 * look + (t >= 64 && t < 80 ? 0.16 * Math.sin(Math.PI * seg(t, 64, 80)) : 0), 0.01), projecting: q(seg(t, 34, 44) * (1 - seg(t, 60, 68)), 0.05),
+      mood: t >= 60 ? "content" : "happy", antenna: 1,
+      holos: open > 0 ? [{ kind: "self", place: "desk", base: "ring", at: [q(170 - 120 * u, 0.5), 0, 24], w: 28, h: 38, open, turn: q((-Math.PI / 2) * (1 - seg(t, 36, 50)), 0.02), noCone: t < 36 }] : null };
+  });
+  // thinking: it looks up and away, its head tilted, and a thought made of Life hangs in the air from its lens, cells
+  // born and dying, until a glider (the website's mark) comes out of them and sets off: it has it
+  const MULL = L.run([[3, 3], [4, 3], [2, 4], [3, 4], [3, 5]], 20), IDEA = L.run(GLIDER, 24);
+  workAct("think_life", 156, (t) => {
+    const { open, turn } = opening(t, 156), had = t >= 104;
+    const cells = t < 30 ? [] : t < 100 ? L.between(MULL, Math.min(16, (t - 30) / 4.4)).map(([c, r, s]) => [c, r, q(s, 0.05)])
+      : L.between(IDEA, (t - 100) / 2.2).map(([c, r, s]) => [c + 2, r + 3, q(s, 0.05), "hi"]);
+    return { camX: 26, zoom: 0.86, headYaw: q(0.22 * turn, 0.01), look: [q(0.45 * turn, 0.01), q(-0.6 * turn, 0.01)], bow: q(-0.18 * turn, 0.01), roll: q(0.07 * turn * (had ? 0.3 : 1), 0.01),
+      antenna: q(had ? 1 : 0.6 + 0.3 * Math.sin(t / 7), 0.05), mood: had ? "happy" : "calm", shut: blink(t, 64) || blink(t, 88),
+      ...(t >= 108 && t < 130 ? hop(t, 114, 10, 5) : {}), burst: t >= 118 && t < 134 ? q(seg(t, 118, 134), 0.05) : 0,
+      holo: open > 0 ? { kind: "thought", place: "air", at: [80, 126, 4], w: 54, h: 52, open, cells } : null };
+  });
+
   // ── the interface the bake reads (tools/export_frames.py) ──
   const SEQ = (k) => LOOPS[k] || TRANS[k] || (CLIPS[k] && CLIPS[k].seq);
   const seqLen = (k) => SEQ(k).reduce((s, [, h]) => s + h, 0);

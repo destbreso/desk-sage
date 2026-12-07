@@ -7,12 +7,30 @@
 // art: see LICENSE-ART.md.
 (function () {
   const G = "#a0e299", HI = "#e8ffe4", AMBER = "#ffb347";
-  const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  // (the rain's own hash, design/sage-glyphs.js: with c 0 it is the two-number hash every picture already used)
+  const hash = (a, b = 0, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const ease = (u) => u * u * (3 - 2 * u);
   let GLIDE = null;
   // the shape of light a hologram stands on, by what it shows: none is a rule, each is what suits it
-  const BASE = { tests: "rect", battery: "rect", life: "square", ring: "ring", self: "ring", clock: "line" };
+  const BASE = { tests: "rect", battery: "rect", life: "square", ring: "ring", self: "ring", clock: "line", typed: "line" };
+
+  // ── text as code (sheet 28): a line is tokens of light, indented, each of a length of its own; never letters, which
+  // would not read at 240 pixels ──
+  function tokensOf(i) {
+    const ind = [0, 1, 2, 2, 1, 2, 3, 3, 2, 1, 0, 1][((i % 12) + 12) % 12] * 0.08, out = [];
+    let x = ind; const n = 2 + Math.floor(hash(i, 1, 5) * 4);
+    for (let k = 0; k < n && x < 0.9; k++) { const w = 0.05 + hash(i, k, 6) * 0.24, x1 = Math.min(0.96, x + w); out.push([x, x1]); x = x1 + 0.055; }
+    return out;
+  }
+  /** line `i` from (X, Y), `Wd` wide, drawn as far as `upto` of it (0 to 1); where it ends */
+  function codeLine(g, X, Y, Wd, i, upto, color, lw) {
+    const toks = tokensOf(i), a0 = toks[0][0], lim = a0 + (toks[toks.length - 1][1] - a0) * upto;
+    g.strokeStyle = color; g.lineWidth = lw; g.lineCap = "round";
+    let end = X + a0 * Wd;
+    for (const [a, b] of toks) { if (a > lim) break; const bb = Math.min(b, lim); g.beginPath(); g.moveTo(X + a * Wd, Y); g.lineTo(X + Math.max(a + 0.004, bb) * Wd, Y); g.stroke(); end = X + bb * Wd; }
+    return end;
+  }
 
   // ── digits of seven segments, `h` tall, from their top left ──
   const SEG = { 0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g" };
@@ -83,6 +101,65 @@
       };
       g.strokeStyle = G; g.lineWidth = H * 0.01; g.beginPath(); box(-17, 6.5, 3, 26, 13, 38); box(17, 6.5, 3, 26, 13, 38); box(0, 46, 0, 46, 32, 34); box(0, 101, 0, 76, 62, 58); g.stroke();
       if (ca > 0.15) { g.fillStyle = G; for (const ex of [-12, 12]) { const e = [P(ex - 4, 110, 29), P(ex + 4, 110, 29), P(ex + 4, 92, 29), P(ex - 4, 92, 29)]; g.beginPath(); e.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); } }
+    },
+    /** a page it reads: lines scrolling up (`scroll` in lines), the line it is on (`line`) lit as far as its eyes have
+     *  gone along it (`col`), and a scroll bar */
+    page(g, W, H, o) {
+      const rowH = H / 7, lw = H * 0.042, X = W * 0.07, Wd = W * 0.82, scroll = o.scroll || 0, first = Math.floor(scroll), frac = scroll - first;
+      for (let k = -1; k < 9; k++) {
+        const i = first + k, y = H * 0.08 + (k - frac + 0.5) * rowH;
+        if (y < H * 0.05 || y > H * 0.95) continue;
+        if (i === o.line) { g.globalAlpha = 0.2; g.fillStyle = G; g.fillRect(X - W * 0.03, y - rowH * 0.42, Wd + W * 0.05, rowH * 0.84); g.globalAlpha = 1; }
+        codeLine(g, X, y, Wd, i, 1, G, lw);
+        if (i === o.line) codeLine(g, X, y, Wd, i, o.col || 0, HI, lw * 1.15);
+      }
+      g.strokeStyle = G; g.lineCap = "round"; g.lineWidth = H * 0.012; g.beginPath(); g.moveTo(W * 0.965, H * 0.07); g.lineTo(W * 0.965, H * 0.93); g.stroke();
+      const th = H * 0.07 + H * 0.66 * Math.min(1, scroll / 10); g.lineWidth = H * 0.032; g.beginPath(); g.moveTo(W * 0.965, th); g.lineTo(W * 0.965, th + H * 0.2); g.stroke();
+    },
+    /** a screen it writes on: `rows` of [line, how far typed, "struck" | "new" | none], a block cursor where it types
+     *  (blinking while `typing` is false); a struck line is dimmed under an amber stroke */
+    typed(g, W, H, o, t) {
+      const rowH = H / 6.4, lw = H * 0.046, X = W * 0.08, Wd = W * 0.8;
+      let cursor = null;
+      (o.rows || []).forEach(([i, upto, tone], k) => {
+        const y = H * 0.09 + (k + 0.5) * rowH;
+        if (tone === "struck") {
+          const toks = tokensOf(i), a0 = toks[0][0], a1 = toks[toks.length - 1][1];
+          g.globalAlpha = 0.4; codeLine(g, X, y, Wd, i, 1, G, lw); g.globalAlpha = 1;
+          g.strokeStyle = AMBER; g.lineWidth = lw * 0.7; g.lineCap = "round"; g.beginPath(); g.moveTo(X + a0 * Wd - W * 0.02, y); g.lineTo(X + (a0 + (a1 - a0) * upto) * Wd + W * 0.02, y); g.stroke();
+        } else if (upto > 0) {
+          const end = codeLine(g, X, y, Wd, i, upto, tone === "new" ? HI : G, lw);
+          if (upto < 1) cursor = [end + W * 0.025, y];
+          else if (k === o.rows.length - 1 && !cursor) cursor = [end + W * 0.025, y];
+        } else if (!cursor) cursor = [X, y];
+      });
+      if (cursor && (o.typing || Math.floor(t / 8) % 2 === 0)) { g.fillStyle = HI; g.fillRect(cursor[0], cursor[1] - rowH * 0.34, W * 0.04, rowH * 0.68); }
+    },
+    /** a terminal: the website's prompt and the command (`cmd` how far typed), its output (`out` lines so far, the
+     *  newest at the bottom, scrolling up as they come), and a band going along a track while it runs (`band` 0 to 1:
+     *  how long it will take is not known when it starts) */
+    term(g, W, H, o) {
+      const rowH = H / 8, lw = H * 0.038, X = W * 0.07, y0 = H * 0.11, cmd = o.cmd ?? 1;
+      g.strokeStyle = HI; g.lineWidth = lw * 1.2; g.lineCap = "round"; g.lineJoin = "round";
+      g.beginPath(); g.moveTo(X, y0 - rowH * 0.32); g.lineTo(X + W * 0.05, y0); g.lineTo(X, y0 + rowH * 0.32); g.stroke();
+      const end = codeLine(g, X + W * 0.1, y0, W * 0.62, 101, cmd, HI, lw);
+      if (cmd < 1) { g.fillStyle = HI; g.fillRect(end + W * 0.02, y0 - rowH * 0.3, W * 0.035, rowH * 0.6); }
+      const rows = 5, n = Math.floor(o.out || 0);
+      for (let k = 0; k < Math.min(rows, n); k++) {
+        const i = n - Math.min(rows, n) + k, y = y0 + rowH * (1.35 + k);
+        codeLine(g, X + W * 0.02, y, W * (0.42 + 0.44 * hash(i, 3, 9)), 200 + i, 1, G, lw * 0.85);
+      }
+      const yb = H * 0.9, x1 = W - X, bw = (x1 - X) * 0.3, bx = X + (x1 - X - bw) * clamp01(o.band || 0);
+      g.strokeStyle = G; g.lineWidth = lw * 0.45; g.beginPath(); g.moveTo(X, yb); g.lineTo(x1, yb); g.stroke();
+      g.strokeStyle = HI; g.lineWidth = lw * 1.5; g.beginPath(); g.moveTo(bx, yb); g.lineTo(bx + bw, yb); g.stroke();
+    },
+    /** a thought made of Life: `cells` [c, r, s, "hi" | none] on eight by eight, each s its size from 0 to 1 */
+    thought(g, W, H, o) {
+      const n = 8, s = Math.min(W, H) / n, x0 = (W - n * s) / 2, y0 = (H - n * s) / 2;
+      for (const [c, r, sz, tone] of o.cells || []) {
+        if (c < 0 || r < 0 || c >= n || r >= n || sz <= 0.05) continue;
+        const k = s * 0.74 * sz; g.fillStyle = tone === "hi" ? HI : G; g.fillRect(x0 + c * s + (s - k) / 2, y0 + r * s + (s - k) / 2, k, k);
+      }
     },
   };
 
@@ -159,7 +236,8 @@
   /**
    * A hologram into Sage's world, from its lens at `eye`. `h` is { kind, open (0 to 1), place "desk" (standing on a
    * shape of light on the desk, `base` or the one that suits its kind) or "air" (floating), at [x, y, z] (the ring's middle, or the picture's), w and h in
-   * millimetres, glitch, and what its kind shows }. It always faces the camera.
+   * millimetres, glitch, `noCone` (a picture that has left the lens: no light back to it), and what its kind shows }. It
+   * always faces the camera.
    */
   function add(S, cam, h, eye, t) {
     const open = clamp01(h.open ?? 1); if (open <= 0) return;
@@ -180,8 +258,8 @@
         else { const q = [on(-hw, -hd), on(hw, -hd), on(hw, hd), on(-hw, hd)]; glow(() => { q.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }); }
         const c0 = on(-hw, 0), c1 = on(hw, 0), t0 = at(0, Hh), t1 = at(W, Hh);
         for (const [sh, al] of [[0, 0.035], [0.18, 0.04]]) { const m = (a, b) => [a[0] + (b[0] - a[0]) * sh, a[1] + (b[1] - a[1]) * sh]; g.globalAlpha = al * strength; g.fillStyle = G; g.beginPath(); const p1 = m(c0, c1), p2 = m(c1, c0), p3 = m(t1, t0), p4 = m(t0, t1); g.moveTo(p1[0], p1[1]); g.lineTo(p2[0], p2[1]); g.lineTo(p3[0], p3[1]); g.lineTo(p4[0], p4[1]); g.closePath(); g.fill(); }
-        cone(g, e, on(-hw, -hd), on(hw, -hd), k, strength);
-      } else cone(g, e, at(0, Hh), at(0, 0), k, strength * 0.9);
+        if (!h.noCone) cone(g, e, on(-hw, -hd), on(hw, -hd), k, strength);
+      } else if (!h.noCone) cone(g, e, at(0, Hh), at(0, 0), k, strength * 0.9);
       const o = at(0, 0), x = at(1, 0), y = at(0, 1);
       g.save(); g.transform(x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]); picture(g, W, Hh, h, t, 2.4, 0.5); g.restore();
     } });
@@ -210,6 +288,19 @@
     g.globalAlpha = 1;
   }
 
+  /**
+   * Its lens as a searchlight (sheet 28): a cone of light from the lens at `eye` to a spot on the desk at (x, z), and
+   * the spot glowing there, `on` from 0 to 1.
+   */
+  function beam(g, cam, b, eye) {
+    const on = clamp01(b.on ?? 1); if (on <= 0) return;
+    const e = cam.at(eye), c = cam.at([b.x, 0.5, b.z]), px = cam.at([b.x + 15, 0.5, b.z]), pz = cam.at([b.x, 0.5, b.z + 15]);
+    const rx = Math.hypot(px[0] - c[0], px[1] - c[1]), ry = Math.max(1, Math.abs(pz[1] - c[1]));
+    cone(g, e, [c[0] - rx, c[1]], [c[0] + rx, c[1]], e[3], 2.2 * on);
+    for (const [s, a] of [[1.35, 0.07], [1, 0.12], [0.6, 0.2]]) { g.globalAlpha = a * on; g.fillStyle = G; g.beginPath(); g.ellipse(c[0], c[1], rx * s, ry * s, 0, 0, Math.PI * 2); g.fill(); }
+    g.globalAlpha = 1;
+  }
+
   /** the hologram taking the whole screen (240 by 240), Sage out of sight while it lasts */
   function screen(ctx, h, t) {
     ctx.fillStyle = "#000000"; ctx.fillRect(0, 0, 240, 240);
@@ -217,5 +308,5 @@
     g.save(); g.translate(24, 34); picture(g, 192, 172, h, t, 3, 1); g.restore();
   }
 
-  window.SageHolo = { add, board, screen, lens, digits };
+  window.SageHolo = { add, board, beam, screen, lens, digits };
 })();
