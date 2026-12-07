@@ -68,7 +68,7 @@ Without a board: python3 tools/buddy_bridge.py --emulator (or "emulator": true i
 web emulator instead (emulator/, see its README): the bridge serves the page at /emulator/ and talks to it
 in the board's own line protocol. Everything else behaves as with a board.
 """
-import base64, glob, hashlib, http.server, json, logging, logging.handlers, math, os, queue, random, re, shutil, struct, subprocess, sys, threading, time
+import base64, glob, hashlib, http.server, json, logging, logging.handlers, math, os, queue, random, re, select, shutil, socket, struct, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlparse
 try:
     import serial
@@ -2535,6 +2535,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         msg = (f"retry: {retry}\n" if retry else "") + ("" if kind == "line" else f"event: {kind}\n") + f"data: {data}\n\n"
         self.wfile.write(msg.encode()); self.wfile.flush()
 
+    def _gone(self):
+        """Has the client of an event stream closed its end? It sends nothing after its request, so anything readable
+        is its goodbye: a page that went is found within a second, without waiting for something to write to it."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def _events(self, hub):
         """The board's line protocol to the page, one Server-Sent Event per line, until the page goes or is replaced."""
         page, q = hub.attach()
@@ -2543,11 +2552,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream"); self.send_header("Cache-Control", "no-cache"); self.end_headers()
         try:
             self._event("hello", json.dumps({"page": page}), retry=1000)
+            quiet = 0
             while True:
                 try:
-                    item = q.get(timeout=15)
+                    item = q.get(timeout=1)
                 except queue.Empty:
-                    self.wfile.write(b": still here\n\n"); self.wfile.flush()     # finds out when the page has gone
+                    if self._gone():
+                        break
+                    quiet += 1
+                    if quiet >= 15:                     # (and a comment now and then, for what sits between)
+                        quiet = 0
+                        self.wfile.write(b": still here\n\n"); self.wfile.flush()
                     continue
                 if item is None:
                     self._event("replaced", "{}")
@@ -2725,17 +2740,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._reply(404)
 
     def _stream(self):
-        """Server-Sent Events for one panel until it goes: `event: <kind>` and one line of data each, a comment every
-        15 s so a dead connection is found."""
+        """Server-Sent Events for one panel until it goes: `event: <kind>` and one line of data each, a panel that went
+        found within a second, and a comment every 15 s for what sits between."""
         q = buddy.listen()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream"); self.send_header("Cache-Control", "no-cache"); self.end_headers()
+            quiet = 0
             while True:
                 try:
-                    item = q.get(timeout=15)
+                    item = q.get(timeout=1)
                 except queue.Empty:
-                    self.wfile.write(b": here\n\n"); self.wfile.flush(); continue
+                    if self._gone():
+                        break
+                    quiet += 1
+                    if quiet >= 15:
+                        quiet = 0
+                        self.wfile.write(b": here\n\n"); self.wfile.flush()
+                    continue
                 if item is None:
                     break
                 kind, data = item

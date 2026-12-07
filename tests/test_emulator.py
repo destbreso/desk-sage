@@ -272,6 +272,18 @@ class TheServer(unittest.TestCase):
             self.assertEqual(self.request("POST", "/emulator/board?page=1", b"tap\n", {"Content-Type": "text/plain"})[0], 204)
             self.assertTrue(until(lambda: any("tap: needs-you snoozed" in l for l in logs.output)))
 
+    def test_a_page_that_closes_its_stream_is_found_gone_at_once(self):
+        # the link switch cuts the page's stream: the bridge finds it gone in a second or so, without waiting for
+        # something to send it (the heartbeat comes every 15 s)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/emulator/events")
+        r = c.getresponse()
+        self.assertEqual(r.getheader("Content-Type"), "text/event-stream")
+        self.assertTrue(until(lambda: self.hub.page == 1 and self.b.dev.connected))
+        time.sleep(0.5)                                   # (what the bridge sends a new board has gone out)
+        r.close(); c.close()
+        self.assertTrue(until(lambda: self.hub.page == 0, 3), "the bridge did not find the page gone")
+
     def test_only_this_machine_s_callers_reach_the_bridge(self):
         b = bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False)
         bridge.buddy = b
