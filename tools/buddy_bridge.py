@@ -143,12 +143,26 @@ COMMANDS = [                            # a Bash command Claude ran: (pattern, w
     (r"\b(deploy|kubectl apply|terraform apply|ota\.py)\b", "deploy", None),
     (r"\b((npm|pnpm|yarn|bun) run build|cargo build|go build|pio run|xcodebuild|docker build|tsc)\b", "build", "build"),
 ]
+# What kind of work a tool call is, for Sage to show while a session works (design/sheets/28-real-work.png): by the
+# tool's name, and a Bash command by its first program, read here and never sent (mind/README.md, the work signal).
+WORK_TOOLS = {"Read": "read", "NotebookRead": "read", "Grep": "search", "Glob": "search", "WebSearch": "search", "WebFetch": "search",
+              "ToolSearch": "search", "Edit": "write", "MultiEdit": "write", "Write": "write", "NotebookEdit": "write",
+              "Agent": "delegate", "Task": "delegate"}
+READ_PROGRAMS = {"cat", "head", "tail", "less", "more", "wc", "ls", "nl", "file", "stat", "tree", "du", "pwd", "which",
+                 "readlink", "realpath", "jq", "diff", "cmp", "xxd", "od", "strings"}
+SEARCH_PROGRAMS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "find", "fd", "locate", "mdfind", "curl", "wget"}
+WRITE_PROGRAMS = {"cp", "mv", "mkdir", "touch", "tee", "rm", "rmdir", "ln", "chmod", "patch"}
+WRAPPERS = {"nice", "time", "command", "exec", "sudo", "env", "nohup"}
+WORK_WINDOW = 10                        # the kind of the moment: what most tool calls of the last 10 s were
+THINK_AFTER = 15                        # no call started or running this long while a session works: thinking
+WORK_EVERY = 1                          # while a session works and you're around, the mind is told the kind this often
+RUNNING_AT_MOST = 30 * 60               # a call never answered (interrupted) stops counting as running after this
 # Sage's mind (mind/, a Node process; see class Mind): it chooses the acts, the bridge keeps the moods. The contract
 # between the two is mind/README.md: its protocol, and the signals the bridge sends (these, and no others).
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
 MIND_PROTOCOL = 1
 MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollback", "lint", "big_diff", "done", "compact", "hello",
-                "oops", "waiting", "idle", "busy", "usage", "tap", "shake", "moved", "spun")
+                "oops", "waiting", "idle", "busy", "work", "usage", "tap", "shake", "moved", "spun")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
@@ -181,6 +195,42 @@ def command_kind(cmd, worked, payload):
             kind = good if worked else bad
             return None if kind == "conflict" and "conflict" not in json.dumps(payload).lower() else kind
     return None
+
+
+def bash_work(cmd):
+    """What a Bash command Claude is about to run does, for Sage to show: "read", "search", "write" or "run", by its first
+    program (past any cd and wrappers such as nice). Commands it reacts to when they finish (tests, a build, a commit, a
+    push...) are running. Only the kind goes on to Sage's mind, never the command."""
+    if any(re.search(pattern, cmd) for pattern, _, _ in COMMANDS):
+        return "run"
+    for seg in re.split(r"&&|\|\||;|\n", cmd):
+        words = seg.split()
+        while words and (words[0] in WRAPPERS or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0])):
+            wrapper = words.pop(0)
+            if wrapper == "nice" and words[:1] == ["-n"]:
+                words = words[2:]
+            while words and words[0].startswith("-") and wrapper in ("nice", "env", "sudo"):
+                words.pop(0)
+        if words and words[0] != "cd":
+            break
+    else:
+        return "run"
+    prog, sub = words[0].rsplit("/", 1)[-1], (words[1:2] or [""])[0]
+    if prog == "sed":
+        return "write" if re.search(r"\s(-[a-zA-Z]*i|--in-place)", seg) else "read"
+    if prog == "git":
+        return "search" if sub in ("grep", "ls-files", "log") else "read" if sub in ("show", "diff", "status", "blame") else "run"
+    if prog in WRITE_PROGRAMS or (prog in ("cat", "echo", "printf") and re.search(r"(?<![0-9&>])>{1,2}\s*(?!&|/dev/null)\S", seg)):
+        return "write"
+    return "read" if prog in READ_PROGRAMS else "search" if prog in SEARCH_PROGRAMS else "run"
+
+
+def work_kind(p):
+    """The kind of work a tool call is (WORK_TOOLS, a Bash command by bash_work()), or None for one Sage shows nothing of."""
+    name = p.get("tool_name") or ""
+    if name == "Bash":
+        return bash_work((p.get("tool_input") or {}).get("command") or "")
+    return WORK_TOOLS.get(name)
 
 
 def art_acts(path):
@@ -959,6 +1009,11 @@ class Buddy:
         self.clips_sent = {}                      # clip name -> file time of the copy the board has
         self.next_idle = time.time() + random.uniform(*IDLE_EVERY)
         self.next_busy = time.time() + random.uniform(*BUSY_EVERY)
+        # what kind of work is going on, for Sage to show (work_now_locked): the tool calls lately, each
+        # [start, kind, from the main session, end or None while it runs, session], those still running by tool_use_id,
+        # and the agents out (agent_id -> when it started)
+        self.calls, self.running, self.agents = [], {}, {}
+        self.next_work = 0.0
         self.napping = False                      # POST /nap: asleep now, whatever works, until it is woken
         self.started = time.time()                # counts as you being around, until it knows better
         self.load_state()
@@ -1051,6 +1106,7 @@ class Buddy:
                 self.sessions.pop(sid, None)
             if state:
                 self._set(s, state, now)
+            work = self.track_work_locked(ev, p, sid, now)
             busy = self.base_locked(now, skip=s) in ("alert", "working")     # other work still going on
             if event == "oops":
                 # a failure never interrupts "needs you": only show it while he's working
@@ -1065,6 +1121,62 @@ class Buddy:
             self.event(event)
         if event and not (act and event == "oops"):     # an act for the failure stands in for the plain "oops"
             self.sound({"hello": "hello", "oops": "uh_oh"}[event])
+        if work:                                        # an agent sent out or back: told at once, played when Sage is free
+            with self.lock:
+                agents = len(self.agents)
+            self.react("work", kind=work, agents=agents)
+
+    def track_work_locked(self, ev, p, sid, now):
+        """Keep what kind of work is going on, from the tool's name and a Bash command's first program and nothing more:
+        the calls lately, those still running, the agents out. "delegate" or "returned" when an agent is sent out or
+        comes back, which Sage is told at once."""
+        main, tid = not p.get("agent_id"), p.get("tool_use_id")     # (a hook fired inside a subagent carries its agent_id)
+        if ev == "PreToolUse":
+            kind = work_kind(p)
+            if kind == "delegate":
+                return kind
+            if kind:
+                call = [now, kind, main, None if tid else now, sid]
+                self.calls = [c for c in self.calls if c[3] is None or now - c[3] < WORK_WINDOW] + [call]
+                if tid:
+                    self.running[tid] = call
+        elif ev in ("PostToolUse", "PostToolUseFailure", "PermissionDenied"):
+            call = self.running.pop(tid, None) if tid else None
+            if call:
+                call[3] = now
+        elif ev == "SubagentStart" and p.get("agent_id"):
+            self.agents[p["agent_id"]] = now
+        elif ev == "SubagentStop" and p.get("agent_id"):
+            self.agents.pop(p["agent_id"], None)
+            return "returned"
+        elif ev in ("UserPromptSubmit", "Stop", "StopFailure", "SessionEnd") and main:
+            # (a call interrupted never gets its answer: the session's own stop or next prompt ends what it left running)
+            for t, call in list(self.running.items()):
+                if call[4] == sid and call[2]:
+                    call[3] = now
+                    del self.running[t]
+        return None
+
+    def work_now_locked(self, now):
+        """The kind of work of the moment (design/sheets/28-real-work.png): what most tool calls of the last WORK_WINDOW
+        seconds were, a call still running counting and the main session's calls double; "think" once nothing has
+        started or run for THINK_AFTER seconds. None before any call."""
+        for t, call in list(self.running.items()):
+            if now - call[0] > RUNNING_AT_MOST:
+                call[3] = call[0]
+                del self.running[t]
+        for a, at in list(self.agents.items()):
+            if now - at > FORGET:
+                del self.agents[a]
+        if not self.calls:
+            return None
+        if not self.running and now - max(c[3] for c in self.calls) >= THINK_AFTER:
+            return "think"
+        score = {}
+        for start, kind, main, end, _ in self.calls:
+            if end is None or end > now - WORK_WINDOW:
+                score[kind] = score.get(kind, 0) + (2 if main else 1) + (start - now) * 1e-4     # (a tie: the latest)
+        return max(score, key=score.get) if score else self.calls[-1][1]
 
     def hook_act(self, ev, p, event, busy):
         """A hook told to Sage's mind, a signal at a time until one plays an act: what kind of command it was (never the
@@ -1500,7 +1612,7 @@ class Buddy:
         if act:
             log.info("mind: %s -> %s (%s)", signal, act, why)
             self.event(act)
-        elif self.mind_said.get(signal) != why:
+        elif signal != "work" and self.mind_said.get(signal) != why:     # (the work signal's change every second)
             log.info("mind: %s -> nothing (%s)", signal, why)
         self.mind_said[signal] = "" if act else why
         return act
@@ -1538,6 +1650,16 @@ class Buddy:
             if due or not busy:
                 self.next_busy = now + random.uniform(*(BUSY_EVERY if around else BUSY_AWAY_EVERY))
         if busy:
+            # with you around, the mind is told what kind of work it is every second and plays an act for it when Sage is
+            # free; with you away, it is told only that work goes on, now and then, and it nods off
+            if around and self.mind_up():
+                if now >= self.next_work:
+                    self.next_work = now + WORK_EVERY
+                    with self.lock:
+                        kind, agents = self.work_now_locked(now), len(self.agents)
+                    if kind:
+                        self.react("work", kind=kind, agents=agents)
+                return
             if due and self.react("busy", around=around) is None:
                 self.event("fidget")
             return

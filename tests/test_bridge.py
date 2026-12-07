@@ -925,16 +925,129 @@ class MindPath(BridgeTest):
         self.assertIn("e fidget_glance", self.b.dev.sent)
         self.assertNotIn("e fidget", self.b.dev.sent)
 
-    def test_working_asks_the_mind_every_minute_or_two(self):
+    def test_working_with_you_around_the_mind_is_told_the_kind_of_work_every_second(self):
         self.hook("UserPromptSubmit", "a")
         self.b.next_busy = 0
         for k in range(10 * 60):
-            if k % 60 == 0: self.hook("PreToolUse", "a", tool_name="Read")    # the session keeps working
+            if k % 6 == 0: self.hook("PreToolUse", "a", tool_name="Read", tool_use_id=f"r{k}")    # the session keeps reading
             self.b.idle_tick(self.clock()); self.clock.advance(1)
-        busy = [c for s, c in self.b.mind.told if s == "busy"]
-        self.assertTrue(5 <= len(busy) <= 11, len(busy))
-        self.assertTrue(all(c["around"] for c in busy))
+        work = [c for s, c in self.b.mind.told if s == "work"]
+        self.assertTrue(590 <= len(work) <= 600, len(work))
+        self.assertEqual({c["kind"] for c in work}, {"read"})
+        self.assertEqual({c["agents"] for c in work}, {0})
+        self.assertNotIn("busy", self.b.mind.signals())          # around, the kind says what it does
         self.assertNotIn("idle", self.b.mind.signals())          # idling is for when nothing works
+
+    def test_the_kind_of_work_by_the_tools_name(self):
+        self.hook("UserPromptSubmit", "a")
+        for tool, kind in (("Read", "read"), ("NotebookRead", "read"), ("Grep", "search"), ("Glob", "search"), ("WebFetch", "search"),
+                           ("WebSearch", "search"), ("ToolSearch", "search"), ("Edit", "write"), ("Write", "write"), ("NotebookEdit", "write")):
+            self.clock.advance(60)                               # (each alone in its window)
+            self.hook("PreToolUse", "a", tool_name=tool, tool_use_id=tool)
+            self.assertEqual(self.b.work_now_locked(self.clock()), kind, tool)
+            self.hook("PostToolUse", "a", tool_name=tool, tool_use_id=tool)
+        for tool in ("TodoWrite", "Skill", "AskUserQuestion", "mcp__x__y"):
+            self.assertIsNone(bridge.work_kind({"tool_name": tool}), tool)
+
+    def test_a_bash_command_by_its_first_program(self):
+        for cmd, kind in (("cat notes.md", "read"), ("cd /x && head -5 f", "read"), ("sed -n 1,9p f", "read"), ("ls 2>/dev/null", "read"),
+                          ("git status", "read"), ("git log --oneline", "search"), ("grep -rn foo .", "search"), ("FOO=1 rg x", "search"),
+                          ("find . -name x", "search"), ("curl -s https://example.com", "search"), ("sed -i s/a/b/ f", "write"),
+                          ("sed -Ei.bak s/a/b/ f", "write"), ("cat > f <<EOF", "write"), ("echo hi >> log.txt", "write"),
+                          ("mkdir -p d && cp a b", "write"), ("nice -n 19 node bake.mjs", "run"), ("python3 - <<EOF", "run"),
+                          ("echo hi 2>&1", "run"), ("npm test", "run"), ("git push", "run"), ("cat x | grep y && git commit -m 'z'", "run"),
+                          ("cd /x", "run")):
+            self.assertEqual(bridge.bash_work(cmd), kind, cmd)
+
+    def test_the_main_sessions_calls_count_double_and_a_running_call_counts(self):
+        self.hook("UserPromptSubmit", "a")
+        self.hook("PreToolUse", "a", tool_name="Read", tool_use_id="1", agent_id="ag1")
+        self.hook("PostToolUse", "a", tool_name="Read", tool_use_id="1", agent_id="ag1")
+        self.hook("PreToolUse", "a", tool_name="Grep", tool_use_id="2")
+        self.hook("PostToolUse", "a", tool_name="Grep", tool_use_id="2")
+        self.assertEqual(self.b.work_now_locked(self.clock()), "search")     # one of the main session's against one of an agent's
+        self.hook("PreToolUse", "a", tool_name="Read", tool_use_id="3", agent_id="ag1")
+        self.hook("PostToolUse", "a", tool_name="Read", tool_use_id="3", agent_id="ag1")
+        self.assertEqual(self.b.work_now_locked(self.clock()), "read")       # a tie: the latest
+        self.hook("PreToolUse", "a", tool_name="Bash", tool_input={"command": "make all"}, tool_use_id="4", agent_id="ag1")
+        self.clock.advance(40)                                   # it runs on: still running, not thinking
+        self.assertEqual(self.b.work_now_locked(self.clock()), "run")
+        self.hook("PostToolUse", "a", tool_name="Bash", tool_input={"command": "make all"}, tool_use_id="4", agent_id="ag1")
+        self.clock.advance(14)
+        self.assertEqual(self.b.work_now_locked(self.clock()), "run")        # the last kind, until...
+        self.clock.advance(1)
+        self.assertEqual(self.b.work_now_locked(self.clock()), "think")      # ...nothing started or ran for 15 s
+
+    def test_a_call_interrupted_ends_with_the_next_prompt(self):
+        self.hook("UserPromptSubmit", "a")
+        self.hook("PreToolUse", "a", tool_name="Bash", tool_input={"command": "sleep 999"}, tool_use_id="1")
+        self.clock.advance(30)
+        self.assertEqual(self.b.work_now_locked(self.clock()), "run")
+        self.hook("UserPromptSubmit", "a")                       # it never got its answer
+        self.clock.advance(15)
+        self.assertEqual(self.b.work_now_locked(self.clock()), "think")
+
+    def test_a_real_minute_of_a_session(self):
+        # A minute of a real session (a main session and its agents): kinds, seconds and how long each ran, as sheet 28
+        # draws it; each kind made by a tool of its kind.
+        TOOL = {"read": "Read", "search": "Grep", "write": "Edit", "run": "Bash", "delegate": "Agent"}
+        minute = [(-24.2, "read", "s", 0), (-22.5, "read", "s", 0), (-20.8, "read", "s", 0), (-13.1, "search", "s", 0.4), (-7.1, "read", "m", 0),
+                  (-6.4, "run", "s", 0.6), (-5.8, "read", "m", 0), (-1.4, "read", "s", 0), (0.0, "read", "s", 0), (0.0, "read", "s", 0),
+                  (0.3, "read", "s", 0), (0.9, "search", "m", 0.5), (1.5, "read", "s", 0), (5.1, "read", "m", 0.4), (6.6, "read", "s", 0.5),
+                  (16.0, "run", "s", 0.5), (16.2, "run", "m", 1.2), (43.9, "delegate", "m", 0.5), (48.4, "run", "s", 30.5), (49.2, "write", "s", 0.5),
+                  (50.1, "read", "s", 0.4), (52.7, "read", "s", 0), (53.2, "read", "s", 0), (53.8, "read", "s", 0), (54.0, "read", "s", 0)]
+        start = self.clock()
+        self.hook("UserPromptSubmit", "a")
+        hooks = []
+        for i, (at, kind, who, ran) in enumerate(minute):
+            extra = {"tool_name": TOOL[kind], "tool_use_id": f"t{i}", **({"agent_id": "ag1"} if who == "s" else {}),
+                     **({"tool_input": {"command": "make"}} if kind == "run" else {})}
+            hooks += [(at, "PreToolUse", extra), (at + ran, "PostToolUse", extra)]
+        seen = {}
+        for second in range(-25, 61):
+            for at, ev, extra in sorted((h for h in hooks if second - 1 < h[0] <= second), key=lambda h: h[0]):
+                self.clock.t = start + 25 + at
+                self.hook(ev, "a", **extra)
+            self.clock.t = start + 25 + second
+            seen[second] = self.b.work_now_locked(self.clock())
+        # (the last call ended at 17.4 s, so thinking from 32.4 s, until the run at 48.4 s that is still running at 60 s)
+        self.assertEqual([seen[s] for s in (2, 10, 20, 32, 33, 40, 48, 49, 55, 60)],
+                         ["read", "read", "run", "run", "think", "think", "think", "run", "read", "read"])
+        self.assertIn(("work", {"kind": "delegate", "agents": 0, "mood": "working"}), self.b.mind.told)
+
+    def test_agents_sent_out_and_back_are_told_at_once(self):
+        self.hook("UserPromptSubmit", "a")
+        self.hook("PreToolUse", "a", tool_name="Agent", tool_use_id="1", tool_input={"prompt": "a secret brief"})
+        self.assertEqual(self.b.mind.told[-1], ("work", {"kind": "delegate", "agents": 0, "mood": "working"}))
+        self.hook("SubagentStart", "a", agent_id="ag1", agent_type="general-purpose")
+        self.hook("SubagentStart", "a", agent_id="ag2", agent_type="Explore")
+        self.assertEqual(len(self.b.agents), 2)
+        self.hook("SubagentStop", "a", agent_id="ag1", agent_type="general-purpose", last_assistant_message="a secret report")
+        self.assertEqual(self.b.mind.told[-1], ("work", {"kind": "returned", "agents": 1, "mood": "working"}))
+        self.assertIsNone(self.b.work_now_locked(self.clock()))   # an agent going is not a tool call
+        self.assertNotIn("secret", json.dumps(self.b.mind.told))
+
+    def test_the_work_signal_is_never_told_a_path_a_command_or_an_output(self):
+        self.hook("UserPromptSubmit", "a")
+        for i, cmd in enumerate(("cat /secret/notes.md", "grep -rn secret .", "sed -i s/secret/x/ /secret/f", "make secret")):
+            self.hook("PreToolUse", "a", tool_name="Bash", tool_input={"command": cmd}, tool_use_id=f"b{i}")
+            self.hook("PostToolUse", "a", tool_name="Bash", tool_input={"command": cmd}, tool_use_id=f"b{i}", tool_response={"stdout": "secret"})
+            self.b.next_work = 0
+            self.b.idle_tick(self.clock()); self.clock.advance(1)
+        self.hook("PreToolUse", "a", tool_name="Read", tool_input={"file_path": "/secret/x"}, tool_use_id="r")
+        self.b.next_work = 0
+        self.b.idle_tick(self.clock())
+        self.assertEqual([c["kind"] for s, c in self.b.mind.told if s == "work"], ["read", "search", "write", "run", "read"])
+        self.assertNotIn("secret", json.dumps(self.b.mind.told))
+
+    def test_a_work_nothing_is_not_logged(self):
+        self.hook("UserPromptSubmit", "a")
+        self.hook("PreToolUse", "a", tool_name="Read", tool_use_id="1")
+        with mock.patch.object(bridge.log, "info") as info:
+            for _ in range(5):
+                self.b.next_work = 0
+                self.b.idle_tick(self.clock()); self.clock.advance(1)
+        self.assertFalse([c for c in info.call_args_list if c.args and str(c.args[0]).startswith("mind:")])
 
     def test_working_with_you_away_asks_less_often(self):
         self.hook("UserPromptSubmit", "a")

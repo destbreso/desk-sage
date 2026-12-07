@@ -15,10 +15,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME = os.path.expanduser("~/.desk-buddy")
 HOOK_CMD = ("curl -s -m 1 -o /dev/null -H 'Content-Type: application/json' "
             "--data-binary @- http://127.0.0.1:47823/hook || true")
-# events without a tool name take no matcher
+# events without a tool name take no matcher; the subagents' match every kind of agent (Sage counts them going out and
+# coming back)
 EVENTS = {"SessionStart": "*", "UserPromptSubmit": None, "PreToolUse": "*", "PermissionRequest": "*",
           "PostToolUse": "*", "PostToolUseFailure": "*", "Notification": "*", "Elicitation": "*",
-          "Stop": None, "StopFailure": "*", "SessionEnd": "*", "PreCompact": "*"}
+          "Stop": None, "StopFailure": "*", "SessionEnd": "*", "PreCompact": "*", "SubagentStart": "*", "SubagentStop": "*"}
 MARK = "127.0.0.1:47823/"
 
 

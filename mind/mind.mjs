@@ -14,6 +14,10 @@ export const LOW = 0.25, CHARGING = 0.03;
 export const GENTLE = 2.5, KNOCK = 0.95, QUIET_BEFORE = 3, BEAT = [0.6, 1.6];
 /** How fond of you it is, from 0 to 1: gentle taps warm it, a sulk cools it, and it fades by half in this many hours. */
 export const FOND_HALF = 8;
+/** While a session works (the work signal): after an act, a breath of the working loop before the next; an agent sent
+ *  out or back is shown at the next free moment within this long, or let go. */
+export const BREATH = 2, PENDING = 60;
+const KINDS = { read: 'work_read', search: 'work_search', write: 'work_write', run: 'work_run', think: 'work_think' };
 /** Before an act starts the board walks back to idle; an act whose length the art does not say is taken as this long. */
 const LEAD = 0.5, GUESS = 4;
 const HISTORY = 50;
@@ -32,6 +36,9 @@ export class Mind {
     this.acts = null;                  // act -> seconds, once the art is known
     this.recent = [];                  // the acts chosen, newest last
     this.lastAt = {};                  // reaction -> when it last played
+    this.playedAt = {};                // act -> when it last played, for a reaction's rest
+    this.sent = null;                  // agents sent out not shown yet: { at, n }
+    this.back = null;                  // when an agent came back, not shown yet
     this.playing = null;               // what it is playing: { act, priority, until }
     this.patience = site.newPatience();
     this.calm = null;                  // when its patience was last stepped
@@ -63,6 +70,7 @@ export class Mind {
     if (s.signal === 'usage') return this.usage(now, s);
     if (s.signal === 'idle') return this.idle(now, s);
     if (s.signal === 'busy') return this.react(s.around === false ? 'busy_away' : 'busy', now, s);
+    if (s.signal === 'work') return this.work(now, s);
     if (s.signal === 'tap') return this.touched(now, s);
     if (s.signal === 'shake') return this.shaken(now, s);
     if (s.signal === 'moved') return this.moved(now, s);
@@ -87,9 +95,13 @@ export class Mind {
     if (this.busy(now) && PRIORITY[r.priority] < PRIORITY[this.playing.priority]) return nothing(`${r.what}: busy with ${this.playing.act}`);
     const all = Object.keys(r.acts), held = all.filter((a) => a in this.acts), lacking = all.filter((a) => !(a in this.acts));
     if (!held.length) return nothing(`${r.what}: the art holds none of ${all.join(', ')}`);
-    const act = this.pick(held, r);
+    // (a reaction with a rest plays none of its acts again within that long, whatever played it)
+    const rested = r.rest ? held.filter((a) => !(now - (this.playedAt[a] ?? -Infinity) < r.rest)) : held;
+    if (!rested.length) return nothing(`${r.what}: every act resting`);
+    const act = this.pick(rested, r);
     if (!act) return nothing(`${r.what}: its only act just played`);
     this.lastAt[name] = now;
+    this.playedAt[act] = now;
     this.recent = [...this.recent, act].slice(-HISTORY);
     this.playing = { act, priority: r.priority, until: now + LEAD + (this.acts[act] ?? GUESS) };
     return { play: act, why: r.what + (lacking.length ? `; not in the art: ${lacking.join(', ')}` : '') };
@@ -109,6 +121,33 @@ export class Mind {
     let x = this.random() * pool.reduce((sum, [, w]) => sum + w, 0);
     for (const [a, w] of pool) if ((x -= w) < 0) return a;
     return pool[pool.length - 1][0];
+  }
+
+  /**
+   * What a working session is doing, about once a second (sheet 28): an act for it at the next free moment, once the
+   * last act is over and a breath of the working loop has passed. An agent sent out, or back, waits for that moment and
+   * goes first, whatever the kind of the moment; the agents sent out since it last showed them are its copies (one, two
+   * or three). When every act of the kind is resting, the working loop goes on.
+   */
+  work(now, s) {
+    if (s.kind === 'delegate') this.sent = { at: now, n: (this.sent && now - this.sent.at <= PENDING ? this.sent.n : 0) + 1 };
+    if (s.kind === 'returned') this.back = now;
+    if (s.mood !== 'working') return nothing(`work: only while working, not ${s.mood ? `while ${QUIET_WHILE[s.mood] || s.mood}` : 'now'}`);
+    if (this.playing && now < this.playing.until + BREATH) return nothing(this.busy(now) ? `work: busy with ${this.playing.act}` : 'work: a breath of the working loop');
+    if (this.sent && now - this.sent.at > PENDING) this.sent = null;
+    if (this.back !== null && now - this.back > PENDING) this.back = null;
+    if (this.sent) {
+      // (as many copies as agents went, as far as the art has them)
+      for (const name of ['work_delegate', 'work_delegate_two', 'work_delegate_three'].slice(0, Math.min(3, this.sent.n)).reverse()) {
+        const d = this.react(name, now, s);
+        if (d.play) { this.sent = null; return d; }
+      }
+    }
+    if (this.back !== null) {
+      const d = this.react('work_returned', now, s);
+      if (d.play) { this.back = null; return d; }
+    }
+    return KINDS[s.kind] ? this.react(KINDS[s.kind], now, s) : nothing(`work: ${s.kind === 'delegate' || s.kind === 'returned' ? 'its agents wait' : `no act for ${s.kind}`}`);
   }
 
   /** About once a minute while idle: late at night with the author still at it, the clock once a night and dozing now

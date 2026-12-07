@@ -55,7 +55,8 @@ Never in a message: a command, a prompt, a path or any output of the author's wo
 | `oops` | | a tool call failed while working, and no signal above played an act | `work_oops`, a start it shakes off, twenty seconds apart |
 | `waiting` | | a session has waited for the author more than a minute, every 30 s while it waits | `fidget_look`, `fidget_glance`, three minutes apart |
 | `idle` | `around`, `late` | about once a minute while idle; `around`: the author was active in the last half hour; `late`: the night window (from midnight to eight) | mostly fidgets, now and then the camera, a hologram or the rain; late, `holo_clock` once a night and `glyph_doze` now and then; away, only fidgets |
-| `busy` | `around` | about every minute or two while a session works (every two and a half to five minutes with the author away), so a long session never holds one pose | it looks up, glances, stretches, moves its antenna or turns, now and then shows its screen or its world as a hologram or thinks in glyphs; away, fewer things, and it nods off (`glyph_doze`) |
+| `work` | `kind`, `agents` | about once a second while a session works and the author is around (active in the last half hour), `kind` the kind of the moment: `read`, `search`, `write`, `run` or `think` (below); at once when an agent is sent out (`delegate`, a PreToolUse of Agent or Task) or comes back (`returned`, SubagentStop); `agents`: how many are out (SubagentStart without its SubagentStop) | an act for the kind at the next free moment (below): reading `holo_read`, `read_lookup`, `cam_peek`; searching `search_beam`, `glyph_scan`, `fidget_look`; writing `holo_write`, `glyph_decode`; running `holo_term`, `fidget_mark`; thinking `think_life`, `glyph_think`, `holo_life`; agents sent out `holo_delegate`, `holo_delegate_two` or `holo_delegate_three`, one copy of itself for each; an agent back `holo_return` |
+| `busy` | `around` | every two and a half to five minutes while a session works with the author away; this bridge sends `work` instead while the author is around, but one older than it sends `busy` then too, every minute or two (the installed copy of the bridge can be older than the mind it starts from the checkout) | away, fewer things, and it nods off (`glyph_doze`); around, it looks up, glances, stretches, moves its antenna or turns, now and then shows its screen or its world as a hologram or thinks in glyphs |
 | `usage` | `battery` | the Claude usage left (one minus the busier window's share) changed | `holo_battery` when it falls below a quarter, then not until it has been back above; `go_charge` when it is near empty (3% or less), once, before it runs out |
 | `tap` | `battery`, `around` | the board felt a tap | it depends on the moment, the rhythm and your history with it (below) |
 | `moved` | `strength`, `battery` | the board was slid, tilted or nudged, short of a shake (its body leans and rolls with it on the board); `strength`: the strongest move in g, a turn counting a g for every 300 degrees a second | asleep, it wakes, crosser the harder: gently `cam_wake`, from 0.3 g dizzy (`tap_dizzy`), from 0.7 g cross (`sulk`, cross a while); awake, from 0.5 g it looks at you |
@@ -64,11 +65,21 @@ Never in a message: a command, a prompt, a path or any output of the author's wo
 
 The mood decides what may break in: while asleep (`night`) or at a meeting's alarm (`meeting`) only what a touch brings plays, and while something needs the author (`alert`) only `waiting` and what a touch brings.
 
+### The kind of work (design/sheets/28-real-work.png)
+
+The bridge reads each PreToolUse's tool name and keeps only its kind: Read and NotebookRead are reading; Grep, Glob, WebSearch, WebFetch and ToolSearch searching; Edit, Write and NotebookEdit writing; Agent and Task delegating. A Bash command is read on the Mac for its first program, past any `cd` and wrappers such as `nice`, as the bridge already reads it for tests and pushes: `cat`, `head`, `sed -n`, `ls` and the like are reading; `grep`, `rg`, `find` and `curl` searching; `sed -i`, `tee`, `cp`, `mv`, `mkdir` and a redirect into a file writing; anything else, and every command it reacts to when it finishes (tests, a build, a commit, a push), running. Tools with no kind (a to-do list, a question, a skill, an MCP tool) are left out.
+
+The kind of the moment is what most of the tool calls of the last 10 seconds were: a call still running counts, and the main session's calls count double (a hook fired inside a subagent carries its `agent_id`). When nothing has started or run for 15 seconds, the session is thinking. A call is running from its PreToolUse to its PostToolUse, PostToolUseFailure or PermissionDenied (by its `tool_use_id`); one interrupted never gets its answer, so the session's Stop or next prompt ends it, and none runs longer than half an hour.
+
+The mind plays an act for it only while the mood is working, and only at the next free moment: the last act over (the board never cuts one short) and a breath of 2 seconds of the working loop after it. None of a kind's acts plays again within 40 seconds of the last time it played, whatever played it; when every act of the kind is resting, the working loop goes on, and the mind looks again at the next signal. Agents sent out or back wait for that moment and go first, whatever the kind of the moment, within a minute; the agents sent out since it last showed them are its copies on the desk (one, two, or three for three or more). Every reaction to work (tests, a build, a push...) is above these and plays at once; the board plays it as soon as the act on screen ends.
+
+Never in a message: the tool's input or output, a command, a path. Only the kind and a count.
+
 ## How it chooses
 
 - Only acts the art holds, and its why names the ones of the table the art lacks.
 - A reaction to work preempts one to the author, which preempts late at night, which preempts idling: while an act plays, a less urgent reaction plays nothing. The board does not cut an act short: a more urgent one waits for it to end.
-- A cooldown per reaction, from its last act.
+- A cooldown per reaction, from its last act; and for the work signal's reactions a rest per act, from the last time it played.
 - Weights: a lower weight is a rarer act.
 - No repeats: none of the last six acts chosen while at least two others are left to weigh; otherwise as the website picks a pastime, each the less likely the sooner it was chosen, and never the one just chosen unless repeating it is the reaction's meaning (a tap, its battery).
 

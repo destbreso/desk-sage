@@ -62,7 +62,7 @@ python3 tools/install_hooks.py
 python3 tools/buddy_bridge.py --emulator
 ```
 
-The first command adds the hooks to your Claude Code settings. It backs them up first, and running it twice changes nothing. Then open http://127.0.0.1:47823/emulator/ and work as usual. Sage reads while Claude works, looks up when Claude is waiting for you, and reacts to your tests, builds, commits and pushes. A click on it is a tap, and its mind decides what that tap means.
+The first command adds the hooks to your Claude Code settings. It backs them up first, and running it twice changes nothing. Then open http://127.0.0.1:47823/emulator/ and work as usual. While Claude works, Sage shows you what kind of work it is. It reads a page when Claude reads, and sweeps the desk with its light when Claude searches. It types when Claude writes. When Claude sends agents out, little copies of Sage roll off the desk. It looks up when Claude is waiting for you, and reacts to your tests, builds, commits and pushes. A click on it is a tap, and its mind decides what that tap means.
 
 The button at the top cuts the link to the bridge. Use it to watch Sage lose your Mac, carry on alone with its antenna dark, and light up again when the link comes back.
 

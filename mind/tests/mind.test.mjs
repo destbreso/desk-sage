@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Mind, TOUCH, CHARGING } from '../mind.mjs';
+import { Mind, TOUCH, CHARGING, BREATH } from '../mind.mjs';
 import { loadSite } from '../site.mjs';
 import { readArt } from '../art.mjs';
 import { PRIORITY, REACTIONS, RECENT, SIGNALS } from '../table.mjs';
@@ -359,7 +359,7 @@ test('a failed tool call startles it, and a commit gets a nod', () => {
 });
 
 
-test('a long working stretch is never one pose: busy plays something different each time, and nods off alone', () => {
+test('a long working stretch is never one pose: busy (from a bridge older than the work signal) plays something different each time, and nods off alone', () => {
   const m = mindWith(), played = [];
   for (let k = 0; k < 60; k++) played.push(m.signal({ signal: 'busy', around: true, now: T0 + k * 90, mood: 'working' }).play);
   assert.ok(played.every(Boolean), 'something every time');
@@ -386,4 +386,72 @@ test('moved in its sleep, it wakes, crosser the harder; awake, only a hard move 
   assert.ok(shoved.crossUntil > T0, 'shoved awake, it is cross a while');
   assert.equal(mindWith().signal({ signal: 'moved', strength: 0.2, now: T0, mood: 'idle' }).play, undefined, 'awake, its body answers');
   assert.ok(['fidget_look', 'fidget_glance'].includes(mindWith().signal({ signal: 'moved', strength: 0.8, now: T0, mood: 'idle' }).play));
+});
+
+// ── the kind of work (sheet 28): the work signal, about once a second while a session works ──
+/** a mind whose art holds every act of the table, each six seconds long */
+const working = (seed = 1) => mindWith(Object.fromEntries(TABLE.map((a) => [a, 6])), seed);
+const work = (m, now, kind, more = {}) => m.signal({ signal: 'work', kind, now, mood: 'working', agents: 0, ...more });
+
+test('working, an act for the kind of the moment, then nothing until the act is over and a breath has passed', () => {
+  const m = working();
+  const first = work(m, T0, 'read');
+  assert.ok(first.play in REACTIONS.work_read.acts, first.play);
+  assert.match(work(m, T0 + 1, 'read').why, new RegExp(`busy with ${first.play}`));
+  const over = T0 + 0.5 + 6;                                      // (it walks there, then plays six seconds)
+  assert.match(work(m, over + BREATH / 2, 'search').why, /breath/);
+  const next = work(m, over + BREATH + 0.01, 'search');
+  assert.ok(next.play in REACTIONS.work_search.acts, `${next.play}: the kind of the moment then`);
+  for (const [kind, reaction] of [['write', 'work_write'], ['run', 'work_run'], ['think', 'work_think']]) {
+    const d = work(working(), T0, kind);
+    assert.ok(d.play in REACTIONS[reaction].acts, `${kind}: ${d.play}`);
+  }
+});
+
+test('working, none of a kind\'s acts again within 40 s, and with all of them resting the working loop goes on', () => {
+  const m = working(), played = [];
+  for (let k = 0; k < 180; k++) { const d = work(m, T0 + k, 'read'); if (d.play) played.push([T0 + k, d.play]); }
+  for (const [t, a] of played) for (const [u, b] of played) if (u > t && a === b) assert.ok(u - t >= 40, `${a} again after ${u - t} s`);
+  // (its three acts take 25.5 s with their breaths, then they rest: about 15 in three minutes, the book between rounds)
+  assert.ok(played.length >= 12 && played.length <= 15, `${played.length} acts in three minutes: ${played.map(([, a]) => a)}`);
+  const resting = [...Array(40).keys()].map((k) => work(m, T0 + 180 + k, 'read').why).filter((why) => /every act resting/.test(why));
+  assert.ok(resting.length > 0, 'a stretch with all of them resting: the book');
+  // (an act played by another reaction rests too)
+  const n = working();
+  assert.equal(n.signal({ signal: 'waiting', now: T0, mood: 'alert' }).play !== undefined, true);
+  const looked = n.recent[n.recent.length - 1];
+  for (let k = 0; k < 30; k++) { const d = work(n, T0 + 20 + k, 'search'); assert.notEqual(d.play, looked, 'resting after looking at you'); }
+});
+
+test('agents sent out wait for the next free moment and go first, one copy each up to three; one back is shown too', () => {
+  const m = working();
+  const reading = work(m, T0, 'read');
+  assert.ok(reading.play);
+  assert.match(work(m, T0 + 1, 'delegate').why, /busy/);
+  work(m, T0 + 1.2, 'delegate');
+  const free = T0 + 0.5 + 6 + BREATH + 0.01;
+  assert.equal(work(m, free, 'read').play, 'holo_delegate_two', 'two agents went: two copies, before the kind of the moment');
+  const after = free + 0.5 + 6 + BREATH + 0.01;
+  assert.ok(work(m, after, 'read').play in REACTIONS.work_read.acts, 'shown once');
+  const n = working();
+  assert.equal(work(n, T0, 'delegate').play, 'holo_delegate', 'free: at once, one copy');
+  for (let k = 0; k < 5; k++) work(n, T0 + 1 + k * 0.1, 'delegate');
+  assert.equal(work(n, T0 + 0.5 + 7 + BREATH + 0.01, 'read').play, 'holo_delegate_three', 'five more meanwhile: three copies');
+  const back = working();
+  assert.equal(work(back, T0, 'returned', { agents: 0 }).play, 'holo_return');
+  const late = working();
+  work(late, T0 - 61, 'delegate', { mood: 'idle' });
+  assert.ok(work(late, T0, 'read').play in REACTIONS.work_read.acts, 'one sent out over a minute ago is let go');
+});
+
+test('the work signal plays only while working, below every reaction to work, and in no quiet mood', () => {
+  for (const mood of ['idle', 'alert', 'night', 'meeting', 'done']) assert.equal(working().signal({ signal: 'work', kind: 'read', now: T0, mood }).play, undefined, mood);
+  const m = working();
+  assert.ok(work(m, T0, 'read').play);
+  assert.ok(m.signal({ signal: 'tests', ok: false, now: T0 + 1, mood: 'working' }).play, 'tests failing play at once, after the act on screen');
+  assert.match(work(m, T0 + 2, 'read').why, /busy with/);
+  const lacking = new Mind({ site, random: seeded(3) });
+  lacking.know(['cam_peek']);
+  assert.equal(work(lacking, T0, 'read').play, 'cam_peek', 'an art without the new acts still shows reading with the old');
+  assert.match(work(lacking, T0 + 60, 'write').why, /holds none of holo_write, glyph_decode/);
 });

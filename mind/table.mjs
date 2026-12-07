@@ -9,7 +9,8 @@ export const SIGNALS = {
   conflict: 'a merge conflict', rollback: 'a rollback', lint: 'a linter ran', big_diff: 'a big diff read',
   done: 'Claude stopped', compact: 'the context compacted', hello: 'a new session after a long quiet',
   oops: 'a failed tool call', waiting: 'waiting for the author', idle: 'idle, about once a minute',
-  busy: 'a session working, about every minute or two',
+  busy: 'a session working, every minute or two (with the author away, or from a bridge older than the work signal)',
+  work: 'what a working session is doing, about once a second: its kind (read, search, write, run, think), or an agent sent out (delegate) or back (returned)',
   tap: 'a tap on the glass', shake: 'moved hard for a while', moved: 'slid, tilted or nudged', spun: 'spun on the desk', usage: 'the Claude usage left (its battery)', commit: 'a git commit',
 };
 
@@ -47,6 +48,20 @@ export const REACTIONS = {
   // a failed tool call: a start, and it shakes it off
   oops: { on: [{ signal: 'oops' }], what: 'a failed tool call', priority: 'work', cooldown: 20, acts: { work_oops: 1 } },
   commit: { on: [{ signal: 'commit' }], what: 'a commit', priority: 'work', cooldown: 60, acts: { nod: 1 } },
+  // what a working session is doing (sheet 28), told every second while the author is around and played by the mind
+  // itself (mind.mjs, work): an act for the kind of the moment once the last act is over and a breath of the working
+  // loop has passed, none of its acts again within `rest` seconds; an agent sent out or back goes first. Below every
+  // reaction to work: those still play at once and the board plays them next.
+  work_read: { what: 'reading', priority: 'idle', cooldown: 0, rest: 40, acts: { holo_read: 3, read_lookup: 2, cam_peek: 1 } },
+  work_search: { what: 'searching', priority: 'idle', cooldown: 0, rest: 40, acts: { search_beam: 3, glyph_scan: 1, fidget_look: 1 } },
+  work_write: { what: 'writing', priority: 'idle', cooldown: 0, rest: 40, acts: { holo_write: 3, glyph_decode: 1 } },
+  work_run: { what: 'running a command', priority: 'idle', cooldown: 0, rest: 40, acts: { holo_term: 3, fidget_mark: 1 } },
+  work_think: { what: 'thinking', priority: 'idle', cooldown: 0, rest: 40, acts: { think_life: 3, glyph_think: 2, holo_life: 1 } },
+  // (its copies on the desk: one for each agent sent out since it last showed them, up to three)
+  work_delegate: { what: 'an agent sent out', priority: 'idle', cooldown: 0, rest: 40, repeats: true, acts: { holo_delegate: 1 } },
+  work_delegate_two: { what: 'two agents sent out', priority: 'idle', cooldown: 0, rest: 40, repeats: true, acts: { holo_delegate_two: 1 } },
+  work_delegate_three: { what: 'three agents or more sent out', priority: 'idle', cooldown: 0, rest: 40, repeats: true, acts: { holo_delegate_three: 1 } },
+  work_returned: { what: 'an agent back', priority: 'idle', cooldown: 0, rest: 40, repeats: true, acts: { holo_return: 1 } },
   // it looks at you
   waiting: { on: [{ signal: 'waiting' }], what: 'waiting for you', priority: 'you', cooldown: 3 * 60, acts: { fidget_look: 1, fidget_glance: 1 } },
 
@@ -60,7 +75,8 @@ export const REACTIONS = {
   idle_late: { what: 'idle, late', priority: 'idle', cooldown: 0, acts: { ...FIDGETS, ...NOW_AND_THEN, glyph_doze: 6 } },
   // the author away: only its fidgets
   idle_away: { what: 'idle, alone', priority: 'idle', cooldown: 0, acts: FIDGETS },
-  // a long working stretch never holds one pose: it looks up, stretches, shows its screen or its world, thinks in glyphs
+  // a long working stretch never holds one pose: from a bridge older than the work signal, which sends this while the
+  // author is around (the bridge's installed copy can be older than the mind it starts from the checkout)
   busy: { what: 'working a while', priority: 'idle', cooldown: 0,
     acts: { fidget_glance: 6, fidget_look: 6, fidget_stretch: 6, fidget_antenna: 6, fidget_turn: 4, holo_screen_self: 2, holo_life: 1.5, holo_self: 1, glyph_think: 1.5, glyph_decode: 1, glyph_scan: 1 } },
   // working with the author away: fewer things, and it nods off

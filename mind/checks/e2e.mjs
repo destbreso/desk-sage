@@ -1,7 +1,8 @@
 // Sage's mind end to end, without hardware: the real bridge in emulator mode starting the real mind, the page in
 // headless Chromium playing the committed art (which predates some of the table's acts, so the mind must skip those).
-// Hooks are posted as the installed ones post them. A failing test command, a Stop, a compaction, a push, idle time,
-// the battery and taps that run its patience out: what the page played, and the bridge's lines for each.
+// Hooks are posted as the installed ones post them. A failing test command, a Stop, a compaction, a push, the kind of
+// work and agents sent out and back, idle time, the battery and taps that run its patience out: what the page played,
+// and the bridge's lines for each.
 //
 //   node mind/checks/e2e.mjs [--art firmware/data/sage.bin]
 // Chromium: $CHROME, else Playwright's cached headless shell (~/Library/Caches/ms-playwright). No dependencies.
@@ -119,6 +120,14 @@ try {
   await step('the context is compacted', () => hook('PreCompact', { trigger: 'auto' }), ['glyph_rain', 'glyph_decode'], { after: 8000 });
   // (and the next step waits for whichever it played to end: the board never cuts an act short)
   await step('a push', () => hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'git push' }, tool_response: { stdout: '' } }), ['life_deploy', 'done_glider'], { after: 1000 * Math.max(...['life_deploy', 'done_glider'].map((a) => HOLDS[a] || 0)) + 1500 });
+  // what the session is doing, told every second: an act for its kind once Sage is free, an agent sent out and back
+  const T = (await import('../table.mjs')).REACTIONS, longest = (r) => 1000 * Math.max(...Object.keys(T[r].acts).map((a) => HOLDS[a] || 0));
+  await step('reading, while it works', () => hook('PreToolUse', { tool_name: 'Read', tool_input: { file_path: join(ROOT, 'README.md') }, tool_use_id: 'e2e-read' }),
+    Object.keys(T.work_read.acts), { after: longest('work_read') + 2500 });
+  await step('two agents sent out', () => { hook('PostToolUse', { tool_name: 'Read', tool_use_id: 'e2e-read' }); hook('PreToolUse', { tool_name: 'Agent', tool_use_id: 'e2e-a1' }); hook('PreToolUse', { tool_name: 'Agent', tool_use_id: 'e2e-a2' }); },
+    ['holo_delegate', 'holo_delegate_two'], { after: 500 });
+  await step('an agent back', () => { hook('SubagentStart', { agent_id: 'e2e-agent', agent_type: 'general-purpose' }); hook('SubagentStop', { agent_id: 'e2e-agent', agent_type: 'general-purpose' }); },
+    ['holo_return'], { ms: 30000, after: 1000 * (HOLDS.holo_return || 4) + 2500 });
   await step('Claude stops, nothing else going on', () => hook('Stop'), ['done_glider', 'done_hearts', 'glyph_joy', 'holo_screen_self'], { after: 6000 });
   await step('the battery falls below a quarter', async () => {
     await post('/usage', { rate_limits: { five_hour: { used_percentage: 50, resets_at: Math.floor(Date.now() / 1000) + 3600 } } });
