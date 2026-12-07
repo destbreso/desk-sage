@@ -4,7 +4,7 @@
 #   com.deskbuddy.appwatch  small native helper that reads the Claude app's accessibility tree
 #                           (Chat and Cowork have no hooks). Only this helper needs Accessibility.
 # Runtime lives in ~/.desk-buddy (outside iCloud, so it's never evicted):
-#   venv/  bridge.py  bridge.log  config.json  deskbuddy-appwatch
+#   venv/  bridge.py  bridge.log  config.json  Desk Sage.app  Watcher/Desk Sage.app (the app watcher)
 # Sage's mind runs from this checkout, as it reads the website's code (design/site/) and the emulator's parser here:
 # config.json is pointed at its mind/sage-mind.mjs, at the art the board plays (firmware/data/sage.bin) and at
 # Node, since a login item's PATH has none. Without them (the checkout moved, no Node) the bridge carries on
@@ -110,32 +110,63 @@ if [ "$APPWATCH" = 0 ]; then
   exit 0
 fi
 
-# Build the app watcher. macOS ties its Accessibility permission to the signature. If Claude Switcher's
-# local signing certificate exists (its build.sh makes one), sign with that: every build then keeps the
-# permission. Otherwise it's an ad hoc signature, which changes with every build, so the installed
-# binary is only replaced when the program changed (and you re-allow it in Accessibility).
-NEW="$RT/deskbuddy-appwatch.new"
+# Build the app watcher, inside a small app of its own named "Desk Sage" (as the bridge's is), so System Settings
+# lists it under that name in Accessibility, with no Dock icon. macOS ties the permission to the signature: with
+# a local signing certificate (LOCAL_SIGNING_DIR, holding signing.keychain-db, its password and the certificate's
+# name in "identity"), every build keeps the permission; otherwise it's an ad hoc signature, which changes with
+# every build, so the app is only rebuilt when the program changed (and you re-allow it in Accessibility).
+WAPP="$RT/Watcher/Desk Sage.app"
+WBIN="$WAPP/Contents/MacOS/desk-sage-watch"
+mkdir -p "$WAPP/Contents/MacOS"
+cat > "$WAPP/Contents/Info.plist.new" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Desk Sage</string>
+  <key>CFBundleDisplayName</key><string>Desk Sage</string>
+  <key>CFBundleIdentifier</key><string>$WLABEL</string>
+  <key>CFBundleExecutable</key><string>desk-sage-watch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+EOF
+NEW="$RT/desk-sage-watch.new"
 swiftc -O -swift-version 5 "$ROOT/tools/appwatch/main.swift" -o "$NEW"
-SIGNING="$HOME/Library/Application Support/Claude Switcher Signing"
-if [ -f "$SIGNING/signing.keychain-db" ] && [ -f "$SIGNING/password" ]; then
+CHANGED=1
+if cmp -s "$NEW" "$WBIN" && cmp -s "$WAPP/Contents/Info.plist.new" "$WAPP/Contents/Info.plist"; then CHANGED=0; fi
+mv "$WAPP/Contents/Info.plist.new" "$WAPP/Contents/Info.plist"
+SIGNING="${LOCAL_SIGNING_DIR:-}"
+if [ -n "$SIGNING" ] && [ -f "$SIGNING/signing.keychain-db" ] && [ -f "$SIGNING/password" ] && [ -f "$SIGNING/identity" ]; then
+  mv "$NEW" "$WBIN"
   KC="$SIGNING/signing.keychain-db"
   security unlock-keychain -p "$(cat "$SIGNING/password")" "$KC"
-  ID="$(security find-certificate -c "Claude Switcher Local" -Z "$KC" | awk '/SHA-1/ {print $NF}')"
+  ID="$(security find-certificate -c "$(cat "$SIGNING/identity")" -Z "$KC" | awk '/SHA-1/ {print $NF}')"
   # codesign only finds an identity in a keychain on the search list: add it just while signing
   OLD_LIST=()
   while IFS= read -r k; do OLD_LIST+=("$k"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
   security list-keychains -d user -s "${OLD_LIST[@]}" "$KC"
-  SIGNED=0; codesign --force --sign "$ID" --identifier "$WLABEL" "$NEW" && SIGNED=1
+  SIGNED=0; codesign --force --sign "$ID" --identifier "$WLABEL" "$WAPP" && SIGNED=1
   security list-keychains -d user -s "${OLD_LIST[@]}"
   [ "$SIGNED" = 1 ] || { echo "signing the app watcher failed"; exit 1; }
-  mv "$NEW" "$RT/deskbuddy-appwatch"
-elif cmp -s "$NEW" "$RT/deskbuddy-appwatch"; then rm -f "$NEW"; else mv "$NEW" "$RT/deskbuddy-appwatch"; fi
+elif [ "$CHANGED" = 1 ]; then
+  mv "$NEW" "$WBIN"
+  codesign --force --sign - --identifier "$WLABEL" "$WAPP"
+else
+  rm -f "$NEW"
+fi
+# the watcher before it had an app of its own: its binary goes, and so does its line in Accessibility
+if [ -f "$RT/deskbuddy-appwatch" ]; then
+  rm -f "$RT/deskbuddy-appwatch"
+  tccutil reset Accessibility "$WLABEL" >/dev/null 2>&1 || true
+  tccutil reset Accessibility deskbuddy-appwatch >/dev/null 2>&1 || true
+fi
 cat > "$WPLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$WLABEL</string>
-  <key>ProgramArguments</key><array><string>$RT/deskbuddy-appwatch</string></array>
+  <key>ProgramArguments</key><array><string>$WBIN</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$RT/appwatch.out</string>
@@ -146,5 +177,5 @@ launchctl bootstrap "gui/$(id -u)" "$WPLIST"
 
 sleep 3
 curl -s -m 2 http://127.0.0.1:47823/status && echo
-echo "Bridge and app watcher running. If macOS asks, allow deskbuddy-appwatch under"
+echo "Bridge and app watcher running. If macOS asks, allow Desk Sage under"
 echo "System Settings > Privacy & Security > Accessibility."
