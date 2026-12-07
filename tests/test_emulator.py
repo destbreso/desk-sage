@@ -100,7 +100,8 @@ class TheDevice(unittest.TestCase):
             self.assertTrue(dev.send("s working"))
             self.assertEqual(q.get(timeout=2), ("line", "s working"))
             hub.heard(page, b"ok mode=direct\ntap\nclip gone ping\n")
-            self.assertTrue(until(lambda: lines == ["tap", "clip gone ping"]), lines)
+            # (the board's answers come too, for a command waiting on one and for the panel's clock)
+            self.assertTrue(until(lambda: lines == ["ok mode=direct", "tap", "clip gone ping"]), lines)
             ready.clear()
             hub.heard(page, b"resync\n")                       # the board had given up on the bridge: resend
             self.assertTrue(ready.wait(2))

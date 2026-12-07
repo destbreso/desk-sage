@@ -26,6 +26,10 @@ item) reads the Claude app's accessibility tree and posts page states to /app.
 
 VS Code itself has a small extension (tools/vscode) that posts to /editor the kind of thing that happened in the
 editor (a save, a build or a test ending, a debug session, a commit, a push, its error count), never more.
+Its panel and status bar read one stream, GET /events (the state without sessions, folders or names, the kinds of
+the mind's recent decisions, the board's readouts while a panel shows them, the replica's lines), and act through
+POST /wake, POST /board (an allowlist of the board's commands, answered when the board answers) and the allowlisted
+settings at /settings (never a token, the calendar link or a name). GET /art serves the art for the panel's replica.
 
 Two Claude accounts (personal and work) can run side by side, each as its own
 copy of the app, the work one with its own data folder (Claude-Work) and Claude Code settings
@@ -169,6 +173,25 @@ EDITOR_KINDS = {"save", "build_start", "test_start", "task_start", "build", "tes
                 "debug_start", "debug_end", "commit", "push", "problems"}
 EDITOR_LONGEST = 512                    # bytes: a message is a few dozen
 BODY_LONGEST = 256 * 1024               # bytes any request may carry (an app watcher snapshot is a few KB); refused unread above
+# The panel in VS Code (tools/vscode): one stream for its state, the mind's decisions, the board's readouts and the
+# lines a replica of the board needs; board commands it may send, each with the start of the answer the board gives;
+# and the settings it may change, never a token, the calendar's link or a name.
+LISTENERS = 8                           # streams at once (a VS Code window each); the oldest goes when another comes
+DECISIONS = 20                          # the mind's recent decisions kept for the panel (kinds and acts only)
+READOUTS = ("fd ", "turn ", "jolt ")    # the board's readout lines (D 1, M 1): streamed, and kept out of bridge.log then
+BOARD_COMMANDS = [                      # (pattern, the start of the board's answer to it)
+    (r"C (on|off|a|b|c)|C idle (\d|[1-9]\d|1\d\d|2[0-3]\d|240)", "ok clock="),
+    (r"M [01]", "ok turnlog="), (r"D [01]", "ok framelog="), (r"T (0\.\d\d?|[1-3](\.\d\d?)?)", "ok threshold="),
+    (r"\?", "ok mode="), (r"W", "ok wifi="),
+]
+BOARD_WAIT = 2.5                        # seconds a board command waits for the board's answer
+SETTINGS = {                            # the panel's settings: config.json's key, and what a value must be
+    "clock_look": lambda v: v in ("a", "b", "c"),
+    "clock_idle": lambda v: type(v) is int and 0 <= v <= 240,
+    "tap_g": lambda v: type(v) in (int, float) and 0.06 <= v <= 3.99,
+    "mind": lambda v: type(v) is bool,
+    "slack_vip_minutes": lambda v: type(v) is int and 1 <= v <= 24 * 60,
+}
 # Sage's mind (mind/, a Node process; see class Mind): it chooses the acts, the bridge keeps the moods. The contract
 # between the two is mind/README.md: its protocol, and the signals the bridge sends (these, and no others).
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
@@ -321,6 +344,35 @@ def editor_message(p):
     return p, ""
 
 
+def art_lengths(path):
+    """act -> seconds, for every act (event sequence) of an art file, read as art_acts() reads its names; {} when the
+    file cannot be read as one."""
+    try:
+        with open(path, "rb") as f:
+            d = f.read()
+        if d[:4] not in (b"SAGE", b"LUMP") or not 3 <= struct.unpack_from("<H", d, 4)[0] <= 8:
+            return {}
+        fps = d[9] or 24
+        p = 11 if d[4] >= 8 else 10
+        for _ in range(d[8]):
+            p += 2 + d[p + 1]
+        if d[4] >= 5:
+            n, = struct.unpack_from("<H", d, p); p += 2
+        else:
+            n = d[p]; p += 1
+        out = {}
+        for _ in range(n):
+            kind, size = d[p], d[p + 3]
+            name = d[p + 4:p + 4 + size].decode("latin-1")
+            ticks, = struct.unpack_from("<H", d, p + 4 + size)
+            p += 6 + size + 2 * ticks
+            if kind == 2:
+                out[name] = ticks / fps
+        return out
+    except (OSError, TypeError, IndexError, struct.error):
+        return {}
+
+
 def art_acts(path):
     """The names of the acts (event sequences) in an art file, read from its header as the board reads it
     (tools/export_frames.py documents the layout); None when the file cannot be read as one."""
@@ -359,6 +411,19 @@ def read_config():
             return json.load(f)
     except Exception:
         return {}
+
+
+def read_config_whole():
+    """config.json to write back: {} when there is none yet, None when it is there but can't be read as an object
+    (written over then, its tokens would be lost)."""
+    if not os.path.exists(CONFIG_FILE):
+        return {}
+    try:
+        with open(CONFIG_FILE) as f:
+            cfg = json.load(f)
+        return cfg if isinstance(cfg, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 class Emulator:
@@ -477,6 +542,8 @@ class Device:
 
     def __init__(self, on_ready, on_line=None, emulator=None):
         self.ser, self.lock, self.on_ready, self.on_line = None, threading.Lock(), on_ready, on_line
+        self.on_sent = None            # each line sent to the board, for a replica of it (Buddy.sent_line)
+        self.streaming = lambda: False # readout lines go to a stream rather than bridge.log while this is true
         self.emulator = emulator
         self.link, self._last_err = None, {}
         threading.Thread(target=self._run, daemon=True).start()
@@ -563,12 +630,12 @@ class Device:
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
                     text = line.decode(errors="replace").strip()
-                    if text:
+                    if text and not (text.startswith(READOUTS) and self.streaming()):
                         log.info("board: %s", text)
                     # board rebooted, or it had given up on us (no heartbeat) and gone its own way
                     if "sage ready" in text or text == "resync":
                         self._call(self.on_ready)
-                    elif (text == "tap" or text.startswith(("shake", "moved ", "spun ")) or text.startswith("clip gone ")) and self.on_line:
+                    elif (text == "tap" or text.startswith(("shake", "moved ", "spun ", "clip gone ", "clock ", "ok ") + READOUTS)) and self.on_line:
                         self._call(self.on_line, text)
                     elif text == "err pairing":
                         log.info("the board refused our pairing token: run tools/wifi_setup.py again")
@@ -588,9 +655,11 @@ class Device:
             try:
                 self.ser.write((cmd + "\n").encode()); self.ser.flush()
                 if not quiet: log.info("-> %s", cmd)
-                return True
             except Exception as e:
                 log.info("write failed: %s", e); return False
+        if self.on_sent:
+            self._call(self.on_sent, cmd)
+        return True
 
 
 def node_path(configured=None):
@@ -1100,7 +1169,18 @@ class Buddy:
         self.napping = False                      # POST /nap: asleep now, whatever works, until it is woken
         self.started = time.time()                # counts as you being around, until it knows better
         self.load_state()
+        # the panel in VS Code (tools/vscode): its streams, what plays, the clock as the board said it, the board's
+        # answers awaited, the mind's recent decisions, the readouts on, and the mind switched off from it
+        self.listeners, self.state_streamed, self.decisions, self.waiters = [], None, [], []
+        self.playing, self.clock, self.wifi, self.seen_at, self.next_wifi = None, None, None, 0.0, 0.0
+        self.board_lock, self.board_wait = threading.Lock(), BOARD_WAIT
+        self.readouts = {"turns": False, "frames": False}
+        self.lengths = art_lengths(art) if art else {}
+        self.art_path = art
+        self.mind_off = read_config().get("mind_off") is True
+        self.mind_factory = None                  # makes the mind when it is switched on and there was none (main sets it)
         self.dev = dev or Device(self.resend, self.board_line, emulator)
+        self.dev.on_sent, self.dev.streaming = self.sent_line, self.streaming
         if start:
             threading.Thread(target=self._tick, daemon=True).start()
 
@@ -1291,15 +1371,15 @@ class Buddy:
         kind, ok = p["kind"], p.get("ok")
         log.info("editor: %s%s", kind, "" if ok is None else " worked" if ok else " failed")
         if kind in ("build", "test") and ok is not None:
-            self.react("build" if kind == "build" else "tests", ok=ok)
+            self.react("build" if kind == "build" else "tests", ok=ok, source="editor")
         elif kind in ("task", "command") and ok is False:
-            self.react("oops")
+            self.react("oops", source="editor")
         elif kind in ("commit", "push"):
-            self.react(kind, ok=True)
+            self.react(kind, ok=True, source="editor")
         elif kind == "save":
-            self.react("save")
+            self.react("save", source="editor")
         elif kind in ("debug_start", "debug_end"):
-            self.react("debug", phase=kind[6:])
+            self.react("debug", phase=kind[6:], source="editor")
         elif kind == "problems" and "count" in p:
             n, window = p["count"], p.get("window", "")
             with self.lock:
@@ -1309,7 +1389,7 @@ class Buddy:
                     self.errors.pop(next(iter(self.errors)))
             # (the first count of a window is where it starts, not a change)
             if before is not None and n != before:
-                self.react("problems", count=n, change="clear" if n == 0 else "up" if n > before else "down")
+                self.react("problems", count=n, change="clear" if n == 0 else "up" if n > before else "down", source="editor")
 
     def external(self, sid, state, stale=None, account=PERSONAL):
         """State from a non-hook source (the app watcher for Chat and Cowork)."""
@@ -1408,6 +1488,16 @@ class Buddy:
                 log.info("sound finished skipped: you're looking at it")
 
     def board_line(self, text):
+        if text.startswith(READOUTS):
+            return self.push("readout", text)
+        if text.startswith("ok "):
+            return self.answered(text)
+        if text in ("clock on", "clock off", "clock idle"):
+            # (the board's clock as it says it; a replica follows it rather than run its own)
+            with self.lock:
+                self.clock = {**(self.clock or {}), "state": text[6:]}
+            self.push("replica", "C off" if text == "clock off" else "C on")
+            return self.stream_state()
         if text == "tap":
             self.tapped()
         elif text.startswith("spun "):
@@ -1613,6 +1703,7 @@ class Buddy:
         if force or overlay != self.sent_overlay:
             if self.dev.send(overlay):
                 self.sent_overlay = overlay
+        self.stream_state()
 
     def usage_frac(self, now):
         fr = [w["pct"] / 100 for w in self.usage.values() if w.get("pct") is not None
@@ -1658,6 +1749,175 @@ class Buddy:
         if battery is not None and battery != self.told_battery and self.react("usage", battery=battery) is not None:
             self.told_battery = battery
 
+    # ---- the panel in VS Code (tools/vscode): a stream, the board's answers, the settings ----
+    def streaming(self):
+        return bool(self.listeners)
+
+    def listen(self):
+        """A stream for one panel: a queue of (kind, data), its first item the state now."""
+        q = queue.Queue(maxsize=500)
+        with self.lock:
+            self.listeners.append(q)
+            while len(self.listeners) > LISTENERS:
+                self.listeners.pop(0).put(None)                  # (the oldest is told to end)
+        q.put(("state", self.panel_state()))
+        return q
+
+    def unlisten(self, q):
+        with self.lock:
+            if q in self.listeners:
+                self.listeners.remove(q)
+            last = not self.listeners
+        if last:                                                 # nobody reads the readouts now: the board stops saying them
+            for kind, on in list(self.readouts.items()):
+                if on and self.dev.send(("M" if kind == "turns" else "D") + " 0", quiet=True):
+                    self.readouts[kind] = False
+
+    def push(self, kind, data):
+        with self.lock:
+            qs = list(self.listeners)
+        for q in qs:
+            try: q.put_nowait((kind, data))
+            except queue.Full: pass                              # (a panel too slow to read misses this one)
+
+    def sent_line(self, cmd):
+        """A line sent to the board, passed to the panels' replicas when it changes what the board shows: a mood, an
+        act, the corner marks, its colour, the heartbeat. The clock's own commands are followed by the board's answer."""
+        if re.fullmatch(r"[seoch] [^\n]{1,80}", cmd):
+            self.push("replica", cmd)
+
+    def panel_state(self, now=None):
+        """What the panel shows of Sage: no session's folder, no letter's sender, nothing but kinds and counts."""
+        now = now or time.time()
+        with self.lock:
+            mood, counts, frac = self.mood_locked(now), self.counts_locked(now), self.usage_frac(now)
+            playing = self.playing if self.playing and now < self.playing["since"] + self.playing["length"] + 1 else None
+            state = {"mood": mood, "sent": self.sent_mood, "counts": counts, "device": bool(self.dev.connected), "link": getattr(self.dev, "link", None),
+                     "napping": self.napping, "battery": None if frac is None else round(1 - frac, 3), "playing": playing, "clock": self.clock,
+                     "board": {"seen_at": round(self.seen_at, 1), "wifi": self.wifi}, "decisions": list(self.decisions), "readouts": dict(self.readouts)}
+        state["mind"] = None if not self.mind and not self.mind_factory else {"ready": self.mind_up(), "acts": getattr(self.mind, "acts", 0), "off": self.mind_off}
+        state["settings"] = self.settings()
+        return state
+
+    def stream_state(self):
+        """The state to every panel, when it has changed (the time the board was last seen alone is no change)."""
+        if not self.listeners:
+            return
+        state = self.panel_state()
+        key = json.dumps({**state, "board": {**state["board"], "seen_at": 0}}, sort_keys=True)
+        if key != self.state_streamed:
+            self.state_streamed = key
+            self.push("state", state)
+
+    def answered(self, text):
+        """An answer of the board's ("ok ..."): a board command waiting for it, the clock and the Wi-Fi it reports."""
+        with self.lock:
+            for w in self.waiters:
+                if w["line"] is None and text.startswith(w["prefix"]):
+                    w["line"] = text
+                    w["done"].set()
+                    break
+        m = re.match(r"ok clock=(on|off|idle) look=([abc]) idle=(\d+) time=(\d\d:\d\d|--:--)", text)
+        if m:
+            with self.lock:
+                was = (self.clock or {}).get("state")
+                self.clock = {"state": m.group(1), "look": m.group(2), "idle": int(m.group(3)), "time": m.group(4)}
+            if was != m.group(1):
+                self.push("replica", "C off" if m.group(1) == "off" else "C on")
+            return self.stream_state()
+        m = re.match(r"ok wifi=(\w+) .*?rssi=(-?\d+)", text)
+        if m:
+            with self.lock:
+                self.wifi = {"rssi": int(m.group(2))} if m.group(1) == "connected" else None   # (its network's name stays out)
+            return self.stream_state()
+        return None
+
+    def board_command(self, cmd):
+        """One of BOARD_COMMANDS sent to the board, waiting for its answer: (200, the board's line), (400, why) for any
+        other command, (503, why) with no board, (504, why) when it doesn't answer in time. One at a time."""
+        cmd = cmd.strip()
+        prefix = next((pre for pattern, pre in BOARD_COMMANDS if re.fullmatch(pattern, cmd)), None)
+        if not prefix:
+            return 400, "not a command the panel may send"
+        w = {"prefix": prefix, "line": None, "done": threading.Event()}
+        with self.board_lock:
+            with self.lock:
+                self.waiters.append(w)
+            try:
+                if not self.dev.send(cmd):
+                    return 503, "the board is not connected"
+                if not w["done"].wait(self.board_wait):
+                    return 504, "the board did not answer"
+            finally:
+                with self.lock:
+                    self.waiters.remove(w)
+        if cmd[0] in "MD":
+            self.readouts["turns" if cmd[0] == "M" else "frames"] = cmd.endswith("1")
+        self.stream_state()
+        return 200, w["line"]
+
+    def wake(self):
+        """Awake now (POST /wake): the nap over, as a touch ends it."""
+        with self.lock:
+            was, self.napping = self.napping, False
+        log.info("wake: %s", "awake" if was else "it was awake")
+        self.update()
+        self.stream_state()
+
+    def settings(self):
+        cfg, clock = read_config(), self.clock or {}
+        return {"clock_look": cfg.get("clock_look") or clock.get("look"), "clock_idle": cfg.get("clock_idle", clock.get("idle")),
+                "tap_g": cfg.get("tap_g"), "mind": not self.mind_off, "slack_vip_minutes": int(round(self.letter_hold() / 60))}
+
+    def set_settings(self, patch):
+        """Settings from the panel (POST /settings), only those of SETTINGS and only right values: kept in config.json,
+        given to the board (the clock's look and minutes, the tap sensitivity) and the mind switched. (code, answer)."""
+        if not isinstance(patch, dict) or not patch or not set(patch) <= set(SETTINGS):
+            return 400, "only " + ", ".join(SETTINGS)
+        for k, v in patch.items():
+            if not SETTINGS[k](v):
+                return 400, f"{k} can't be that"
+        cfg = read_config_whole()
+        if cfg is None:
+            return 500, "config.json can't be read: fix it first, nothing was changed"
+        for k, v in patch.items():
+            cfg["mind_off" if k == "mind" else k] = (not v) if k == "mind" else round(float(v), 2) if k == "tap_g" else v
+        write_private(CONFIG_FILE, json.dumps(cfg, indent=2) + "\n")
+        log.info("settings: %s changed", ", ".join(sorted(patch)))       # (the names only)
+        if "mind" in patch:
+            self.switch_mind(patch["mind"])
+        self.board_settings(only=set(patch))
+        self.stream_state()
+        return 200, self.settings()
+
+    def board_settings(self, only=None):
+        """The board's settings the bridge keeps (the clock's look and minutes, the tap sensitivity), given to it: all
+        when it connects, or those just changed."""
+        cfg, sends = read_config(), []
+        if cfg.get("clock_look") in ("a", "b", "c") and (only is None or "clock_look" in only):
+            sends.append(f"C {cfg['clock_look']}")
+        if type(cfg.get("clock_idle")) is int and 0 <= cfg["clock_idle"] <= 240 and (only is None or "clock_idle" in only):
+            sends.append(f"C idle {cfg['clock_idle']}")
+        if type(cfg.get("tap_g")) in (int, float) and 0.06 <= cfg["tap_g"] <= 3.99 and (only is None or "tap_g" in only):
+            sends.append(f"T {cfg['tap_g']:.2f}")
+        for cmd in sends:
+            self.dev.send(cmd)
+
+    def switch_mind(self, on):
+        """Sage's mind on or off, now: off, stopped and not started again; on, started (made, if there was none)."""
+        self.mind_off = not on
+        if not on:
+            if self.mind:
+                self.mind.stop()
+            log.info("mind: switched off")
+            return
+        if self.mind is None and self.mind_factory:
+            self.mind = self.mind_factory()
+        elif self.mind and self.mind.proc is None:
+            self.mind.retry_at, self.mind.wait = 0.0, MIND_RETRY[0]
+            self.mind.start()
+        log.info("mind: switched on")
+
     def resend(self):
         self.sent_mood = self.sent_overlay = self.sent_colour = None
         self.clips_sent = {}                            # it may have restarted, and clips don't survive that
@@ -1666,6 +1926,7 @@ class Buddy:
             self.woke_at = time.time()
             self.sound("waking_up")
         self.update()
+        self.board_settings()                           # (the ones the bridge keeps for it: a board forgets the tap's)
 
     def sound_tick(self, now):
         """Sounds that come from time passing rather than from a hook."""
@@ -1697,17 +1958,19 @@ class Buddy:
         self.next_idle = time.time() + random.uniform(*IDLE_EVERY)      # whatever it is, it counts as its thing for this minute
         if self.dev.send("e " + name):
             self.resync_at = time.time() + 8
+            self.playing = {"act": name, "since": round(time.time(), 1), "length": round(self.lengths.get(name, 4.0), 2)}
+            self.stream_state()
             return True
         return False
 
     def mind_up(self):
-        return bool(self.mind and self.mind.ready)
+        return bool(self.mind and self.mind.ready and not self.mind_off)
 
     def holds(self, act):
         """Does the art hold this act? Yes when the art is not known: the board then answers for it."""
         return self.acts is None or act in self.acts
 
-    def react(self, signal, mood=None, **context):
+    def react(self, signal, mood=None, source=None, **context):
         """Tell Sage's mind what happened and play the act it chooses (an act in the art, so nothing goes over Wi-Fi).
         The act, "" when it chose none, or None when there is no mind to ask: the caller then does what it did before."""
         if not self.mind_up():
@@ -1723,6 +1986,13 @@ class Buddy:
             act, why = "", "not an act's name"
         if act:
             log.info("mind: %s -> %s (%s)", signal, act, why)
+            # (for the panel: the kind of thing, the act and where it came from; the why's first words are the
+            # reaction's own, never anything of the author's)
+            d = {"t": round(time.time(), 1), "signal": signal, "what": why.split(";")[0][:80], "act": act,
+                 "source": source or ("touch" if signal in ("tap", "spun", "moved", "shake") else "idle" if signal in ("idle", "busy") else "claude")}
+            with self.lock:
+                self.decisions = self.decisions[-(DECISIONS - 1):] + [d]
+            self.push("decision", d)
             self.event(act)
         elif signal != "work" and self.mind_said.get(signal) != why:     # (the work signal's change every second)
             log.info("mind: %s -> nothing (%s)", signal, why)
@@ -1827,8 +2097,13 @@ class Buddy:
             except Exception: log.exception("tick failed")
 
     def tick(self, now):
-        if self.mind:
+        if self.mind and not self.mind_off:
             self.mind.keep_alive()
+        if self.dev.connected:
+            self.seen_at = now
+            if getattr(self.dev, "link", None) == "wifi" and now >= self.next_wifi:   # its signal, now and then, for the panel
+                self.next_wifi = now + 60
+                self.dev.send("W", quiet=True)
         if self.resync_at and now > self.resync_at:
             self.resync_at = 0; self.update(force=True)
         else:
@@ -2364,6 +2639,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             buddy.calendar.refresh_now(); self._reply(200, b"refreshing")
         elif self.path == "/cmd":
             ok = buddy.dev.send(body.decode().strip()); self._reply(200 if ok else 503, b"ok" if ok else b"board not connected")
+        elif self.path == "/wake":                # awake now, the nap over
+            buddy.wake(); self._reply(200, b"ok")
+        elif self.path == "/board":               # the panel's board commands (BOARD_COMMANDS), answered with the board's answer
+            code, said = buddy.board_command(body.decode(errors="replace")[:40])
+            self._reply(code, said.encode())
+        elif self.path == "/settings":            # the panel's settings (SETTINGS), never a token, the calendar or a name
+            try: patch = json.loads(body or b"null")
+            except ValueError: patch = None
+            code, said = buddy.set_settings(patch)
+            if code == 200: self._reply(200, json.dumps(said).encode(), "application/json")
+            else: self._reply(code, said.encode())
         elif self.path == "/nap":                 # asleep now, until a touch or a move wakes it
             buddy.nap(); self._reply(200, b"ok")
         elif self.path == "/play":                # an act by name (GET /play lists them)
@@ -2383,6 +2669,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             self._reply(404)
 
+    def _stream(self):
+        """Server-Sent Events for one panel until it goes: `event: <kind>` and one line of data each, a comment every
+        15 s so a dead connection is found."""
+        q = buddy.listen()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream"); self.send_header("Cache-Control", "no-cache"); self.end_headers()
+            while True:
+                try:
+                    item = q.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": here\n\n"); self.wfile.flush(); continue
+                if item is None:
+                    break
+                kind, data = item
+                line = data if isinstance(data, str) else json.dumps(data)
+                self.wfile.write(f"event: {kind}\ndata: {line}\n\n".encode()); self.wfile.flush()
+        except OSError:
+            pass                                   # (it went)
+        finally:
+            buddy.unlisten(q)
+
     def do_GET(self):
         if not self._local():
             return
@@ -2398,6 +2706,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._reply(200, json.dumps(buddy.sounds.settings(), indent=2).encode(), "application/json")
         elif self.path == "/play":
             self._reply(200, json.dumps(buddy.playable()).encode(), "application/json")
+        elif self.path == "/events":              # the panel's stream: Sage's state, decisions, readouts, a replica's lines
+            self._stream()
+        elif self.path == "/settings":
+            self._reply(200, json.dumps(buddy.settings()).encode(), "application/json")
+        elif self.path == "/art":                 # the art the bridge plays, for the panel's replica of the board
+            try:
+                with open(buddy.art_path, "rb") as f:
+                    self._reply(200, f.read(), "application/octet-stream")
+            except (OSError, TypeError):
+                self._reply(404, b"no art")
         else:
             self._reply(404)
 
@@ -2420,8 +2738,11 @@ if __name__ == "__main__":
     defaults = [os.path.join(ROOT, "firmware", "data", "sage.bin")] + ([os.path.join(EMULATOR_DIR, "testcard", "testcard.bin")] if emulating else [])
     art = args.art or cfg.get("art") or next((p for p in defaults if os.path.exists(p)), None)
     hub = Emulator(art) if emulating else None
-    mind = None if cfg.get("mind") is False else Mind(art=art, script=cfg["mind"] if isinstance(cfg.get("mind"), str) else MIND_SCRIPT, node=cfg.get("node"))
+    make_mind = lambda start=True: Mind(art=art, script=cfg["mind"] if isinstance(cfg.get("mind"), str) else MIND_SCRIPT, node=cfg.get("node"), start=start)
+    # (switched off from the panel, "mind_off": made, not started, until it is switched on again)
+    mind = None if cfg.get("mind") is False else make_mind(start=cfg.get("mind_off") is not True)
     buddy = Buddy(emulator=hub, mind=mind, art=art)
+    buddy.mind_factory = make_mind
     buddy.app = AppPages(buddy)
     buddy.calendar = Calendar()
     buddy.slack = SlackWatch(buddy)

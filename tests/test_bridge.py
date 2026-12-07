@@ -5,7 +5,7 @@ Run with the bridge's own Python (it has pyserial):
 Nothing here touches the real board, speakers or ~/.desk-buddy: the bridge is pointed at a temp
 folder and given fake device / focus / sound objects.
 """
-import importlib.util, json, logging, os, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, logging, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 HOME = tempfile.mkdtemp(prefix="deskbuddy-test-")
@@ -1307,6 +1307,221 @@ class EditorPath(BridgeTest):
         builds = next(p for p, good, _ in bridge.COMMANDS if good == "build")
         self.assertIn(f"const TESTS = /{tests}/;", kinds)
         self.assertIn(f"const BUILDS = /{builds}/;", kinds)
+
+
+class PanelPieces(BridgeTest):
+    """The panel in VS Code (tools/vscode): its stream, what plays, the clock and the replica's lines, the board's answers,
+    wake, the settings it may change and never others, the mind switched at runtime."""
+    def make(self):
+        return bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False, mind=FakeMind({"tests": "holo_tests", "save": "fidget_antenna"}))
+
+    @staticmethod
+    def drain(q):
+        out = []
+        while not q.empty():
+            out.append(q.get_nowait())
+        return out
+
+    @staticmethod
+    def raw():
+        with open(bridge.CONFIG_FILE) as f:
+            return f.read()
+
+    def config(self):
+        return json.loads(self.raw())
+
+    def write_config(self, cfg):
+        with open(bridge.CONFIG_FILE, "w") as f:
+            f.write(cfg if isinstance(cfg, str) else json.dumps(cfg))
+
+    def test_the_state_streamed_has_no_folder_name_or_letter(self):
+        self.hook("UserPromptSubmit", "a")
+        self.b.letters = {"D1": {"from": "Someone Secret", "ts": "1", "since": self.clock()}}
+        q = self.b.listen()
+        kind, state = q.get_nowait()
+        self.assertEqual((kind, state["mood"], state["counts"]["working"]), ("state", "letter", 1))
+        for k in ("sessions", "focus", "slack", "usage", "app_watcher"):
+            self.assertNotIn(k, state)
+        self.assertNotIn("/x", json.dumps(state)); self.assertNotIn("Secret", json.dumps(state))
+        self.b.unlisten(q)
+        self.assertFalse(self.b.streaming())
+
+    def test_a_decision_with_where_it_came_from_and_what_plays(self):
+        self.b.lengths = {"holo_tests": 7.5, "fidget_antenna": 1.7}
+        q = self.b.listen(); self.drain(q)
+        self.hook("UserPromptSubmit", "a")
+        self.hook("PostToolUseFailure", "a", tool_name="Bash", tool_input={"command": "npm test"})
+        d = next(d for k, d in self.drain(q) if k == "decision")
+        self.assertEqual((d["signal"], d["act"], d["what"], d["source"]), ("tests", "holo_tests", "the test's", "claude"))
+        playing = self.b.panel_state()["playing"]
+        self.assertEqual((playing["act"], playing["length"]), ("holo_tests", 7.5))
+        self.b.editor({"kind": "save"})
+        self.assertEqual(self.b.decisions[-1]["source"], "editor")
+        self.clock.advance(10)
+        self.assertIsNone(self.b.panel_state()["playing"], "over once its length has gone")
+        for _ in range(bridge.DECISIONS + 5):
+            self.b.editor({"kind": "save"}); self.b.mind_said.clear()
+        self.assertEqual(len(self.b.decisions), bridge.DECISIONS)
+
+    def test_the_replica_gets_what_the_board_is_shown_and_follows_its_clock(self):
+        q = self.b.listen(); self.drain(q)
+        for cmd in ("s working", "e holo_read", "o 1 0 0", "h 52320", "c FF7A45", "C idle 0", "T 0.20", "w ssid\tsecret\ttoken\ttz", "D 1", "M 1", "?"):
+            self.b.sent_line(cmd)
+        self.assertEqual([d for k, d in self.drain(q) if k == "replica"], ["s working", "e holo_read", "o 1 0 0", "h 52320", "c FF7A45"])
+        self.b.board_line("clock on")
+        self.assertIn(("replica", "C on"), self.drain(q))
+        self.assertEqual(self.b.panel_state()["clock"]["state"], "on")
+        self.b.board_line("ok clock=off look=b idle=5 time=14:32")
+        self.assertIn(("replica", "C off"), self.drain(q))
+        self.assertEqual(self.b.panel_state()["clock"], {"state": "off", "look": "b", "idle": 5, "time": "14:32"})
+        self.b.board_line("ok wifi=connected ssid=Secret Home ip=192.168.1.9 rssi=-58 clock=ntp client=1")
+        self.assertEqual(self.b.panel_state()["board"]["wifi"], {"rssi": -58})
+        self.b.board_line("fd holo_read 60 63118")
+        self.assertIn(("readout", "fd holo_read 60 63118"), self.drain(q))
+
+    def test_readout_lines_stay_out_of_the_log_while_streamed(self):
+        hub, ready, lines = bridge.Emulator(), threading.Event(), []
+        with mock.patch.object(bridge.Emulator, "WAIT_FOR_PAGE", 0.2):
+            dev = bridge.Device(ready.set, lines.append, emulator=hub)
+            page, _ = hub.attach()
+            self.assertTrue(ready.wait(5))
+            with mock.patch.object(bridge.log, "info") as info:
+                dev.streaming = lambda: True
+                hub.heard(page, b"fd holo_read 1 20000\nturn out=-48 net=2\n")
+                for _ in range(100):
+                    if len(lines) == 2: break
+                    time.sleep(0.02)
+                dev.streaming = lambda: False
+                hub.heard(page, b"jolt g=0.34 ms=60\n")
+                for _ in range(100):
+                    if len(lines) == 3: break
+                    time.sleep(0.02)
+            logged = [c.args[1] for c in info.call_args_list if c.args and c.args[0] == "board: %s"]
+            self.assertEqual(lines, ["fd holo_read 1 20000", "turn out=-48 net=2", "jolt g=0.34 ms=60"])
+            self.assertEqual(logged, ["jolt g=0.34 ms=60"])
+            sent = []
+            dev.on_sent = sent.append
+            self.assertTrue(dev.send("s working"))
+            self.assertEqual(sent, ["s working"])
+            hub.detach(page)
+
+    def test_a_board_command_waits_for_the_boards_own_answer(self):
+        b = self.b
+        class Answering(FakeDevice):
+            def send(self, cmd, quiet=False):
+                self.sent.append(cmd)
+                answer = {"C": "ok clock=on look=c idle=3 time=14:32", "D": "ok framelog=1", "T": "ok threshold=0.20g"}.get(cmd[0])
+                if answer:
+                    threading.Timer(0.05, b.board_line, ["ok mode=direct target=idle"]).start()      # (another answer first)
+                    threading.Timer(0.1, b.board_line, [answer]).start()
+                return True
+        b.dev = Answering()
+        self.assertEqual(b.board_command("C on"), (200, "ok clock=on look=c idle=3 time=14:32"))
+        self.assertEqual(b.panel_state()["clock"]["state"], "on")
+        self.assertEqual(b.board_command("D 1"), (200, "ok framelog=1"))
+        self.assertTrue(b.panel_state()["readouts"]["frames"])
+        self.assertEqual(b.board_command("T 0.2")[0], 200)
+        for cmd in ("C", "e holo_read", "s night", "w ssid\tpw\ttok\ttz", "K", "X 3", "C idle 241", "T 9", "M 2", "C on; e x"):
+            self.assertEqual(b.board_command(cmd)[0], 400, cmd)
+        b.board_wait = 0.2
+        self.assertEqual(b.board_command("M 1"), (504, "the board did not answer"))
+        class Gone(FakeDevice):
+            connected = False
+            def send(self, cmd, quiet=False): return False
+        b.dev = Gone()
+        self.assertEqual(b.board_command("C off"), (503, "the board is not connected"))
+
+    def test_the_readouts_stop_when_no_panel_reads_them(self):
+        q = self.b.listen()
+        self.b.readouts["frames"] = True
+        self.b.unlisten(q)
+        self.assertIn("D 0", self.b.dev.sent)
+        self.assertFalse(self.b.readouts["frames"])
+
+    def test_wake_ends_a_nap(self):
+        self.b.nap()
+        self.assertEqual(self.mood(), "night")
+        self.b.wake()
+        self.assertNotEqual(self.mood(), "night")
+
+    def test_the_settings_it_may_change_kept_and_given_to_the_board(self):
+        self.write_config({"slack_token": "xoxp-secret", "calendar_ics": "https://secret.example/cal", "slack_vips": ["Someone Secret"], "mind": "/x/mind/sage-mind.mjs"})
+        code, said = self.b.set_settings({"tap_g": 0.2, "clock_look": "b", "clock_idle": 5, "slack_vip_minutes": 45})
+        self.assertEqual(code, 200)
+        self.assertEqual({k: said[k] for k in ("tap_g", "clock_look", "clock_idle", "slack_vip_minutes", "mind")}, {"tap_g": 0.2, "clock_look": "b", "clock_idle": 5, "slack_vip_minutes": 45, "mind": True})
+        cfg = self.config()
+        self.assertEqual((cfg["slack_token"], cfg["calendar_ics"], cfg["slack_vips"], cfg["mind"]), ("xoxp-secret", "https://secret.example/cal", ["Someone Secret"], "/x/mind/sage-mind.mjs"))
+        self.assertEqual(os.stat(bridge.CONFIG_FILE).st_mode & 0o777, 0o600)
+        for cmd in ("C b", "C idle 5", "T 0.20"):
+            self.assertIn(cmd, self.b.dev.sent)
+        self.assertNotIn("secret", json.dumps(self.b.settings()).lower())
+        before = self.raw()
+        for bad in ({"slack_token": "x"}, {"calendar_ics": "x"}, {"slack_vips": []}, {"tap_g": "0.2"}, {"tap_g": 9}, {"clock_look": "d"}, {"clock_idle": -1},
+                    {"clock_idle": 2.5}, {"mind": 1}, {"slack_vip_minutes": True}, {}, [], None, {"tap_g": 0.2, "board_token": "x"}):
+            self.assertEqual(self.b.set_settings(bad)[0], 400, bad)
+        self.assertEqual(self.raw(), before, "nothing refused was written")
+
+    def test_a_config_that_cannot_be_read_is_never_written_over(self):
+        self.write_config("{not json, but a token: xoxp-secret")
+        self.assertEqual(self.b.set_settings({"tap_g": 0.2})[0], 500)
+        self.assertEqual(self.raw(), "{not json, but a token: xoxp-secret")
+
+    def test_the_boards_settings_are_given_again_when_it_connects(self):
+        self.write_config({"tap_g": 0.3, "clock_look": "c", "clock_idle": 0})
+        self.b.dev.sent.clear()
+        self.b.resend()
+        self.assertTrue({"C c", "C idle 0", "T 0.30"} <= set(self.b.dev.sent), self.b.dev.sent)
+
+    def test_the_mind_switched_off_and_on_without_a_restart(self):
+        class Switching(FakeMind):
+            proc, starts, stops, alive = object(), 0, 0, 0
+            def stop(self): self.stops += 1; self.proc = None; self.ready = False
+            def start(self): self.starts += 1; self.proc = object(); self.ready = True
+            def keep_alive(self): self.alive += 1
+        m = self.b.mind = Switching({"tests": "holo_tests"})
+        self.assertEqual(self.b.set_settings({"mind": False})[0], 200)
+        self.assertEqual((m.stops, self.b.mind_up(), self.config()["mind_off"]), (1, False, True))
+        self.assertIsNone(self.b.react("tests", ok=False))
+        self.b.tick(self.clock())
+        self.assertEqual(m.alive, 0, "not started again while off")
+        self.assertEqual(self.b.set_settings({"mind": True})[0], 200)
+        self.assertEqual((m.starts, self.b.mind_up(), self.config()["mind_off"]), (1, True, False))
+        self.b.mind, made = None, []
+        self.b.mind_factory = lambda: made.append(1) or FakeMind()
+        self.b.switch_mind(True)
+        self.assertEqual(len(made), 1)
+
+    def test_the_routes_on_this_machine_only(self):
+        import urllib.request, urllib.error, http.client
+        art = os.path.join(HOME, "art.bin")
+        with open(art, "wb") as f: f.write(b"SAGE" + bytes(40))
+        self.b.art_path = art
+        server = bridge.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        def call(method, path, body=None, headers={}):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r: return r.status, r.read()
+            except urllib.error.HTTPError as e: return e.code, e.read()
+        with mock.patch.object(bridge, "buddy", self.b):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/events"); r = conn.getresponse()
+            self.assertEqual((r.status, r.getheader("Content-Type")), (200, "text/event-stream"))
+            first = r.fp.readline() + r.fp.readline() + r.fp.readline()
+            self.assertTrue(first.startswith(b"event: state\ndata: {") and first.endswith(b"}\n\n"), first)
+            self.b.board_line("fd holo_read 2 21000")
+            self.assertEqual(r.fp.readline() + r.fp.readline(), b"event: readout\ndata: fd holo_read 2 21000\n")
+            conn.close()
+            self.assertEqual(call("POST", "/wake", b""), (200, b"ok"))
+            self.assertEqual(call("POST", "/board", b"w ssid\tpw")[0], 400)
+            self.assertEqual(call("POST", "/settings", b'{"slack_token": "x"}')[0], 400)
+            code, body = call("GET", "/settings")
+            self.assertEqual(code, 200); self.assertEqual(set(json.loads(body)), set(bridge.SETTINGS))
+            self.assertEqual(call("GET", "/art"), (200, b"SAGE" + bytes(40)))
+            self.assertEqual(call("GET", "/events", headers={"Origin": "https://example.com"})[0], 403)
+            self.assertEqual(call("POST", "/settings", b'{"tap_g": 0.2}', {"Sec-Fetch-Site": "cross-site"})[0], 403)
 
 
 class MindFallback(BridgeTest):
