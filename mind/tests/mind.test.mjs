@@ -455,3 +455,21 @@ test('the work signal plays only while working, below every reaction to work, an
   assert.equal(work(lacking, T0, 'read').play, 'cam_peek', 'an art without the new acts still shows reading with the old');
   assert.match(work(lacking, T0 + 60, 'write').why, /holds none of holo_write, glyph_decode/);
 });
+
+// ── from the editor (tools/vscode) ──
+test('from the editor: a save only while idle and rarely, a debug session starting, the errors going up or to none', () => {
+  const m = mindWith();
+  assert.ok(m.signal({ signal: 'save', now: T0, mood: 'idle' }).play in REACTIONS.save.acts);
+  assert.equal(m.signal({ signal: 'save', now: T0 + 60, mood: 'idle' }).play, undefined, 'saving every few seconds does not twitch it');
+  assert.ok(m.signal({ signal: 'save', now: T0 + 241, mood: 'idle' }).play in REACTIONS.save.acts);
+  assert.equal(mindWith().signal({ signal: 'save', now: T0, mood: 'working' }).play, undefined, 'while Claude works, the work signal shows it');
+  assert.ok(mindWith().signal({ signal: 'debug', phase: 'start', now: T0, mood: 'idle' }).play in REACTIONS.debug.acts);
+  assert.equal(mindWith().signal({ signal: 'debug', phase: 'end', now: T0, mood: 'idle' }).play, undefined);
+  assert.equal(mindWith().signal({ signal: 'problems', change: 'up', count: 3, now: T0, mood: 'idle' }).play, 'fidget_glance');
+  assert.equal(mindWith().signal({ signal: 'problems', change: 'up', count: 3, now: T0, mood: 'working' }).play, undefined, 'they come and go as Claude edits');
+  assert.equal(mindWith().signal({ signal: 'problems', change: 'down', count: 1, now: T0, mood: 'idle' }).play, undefined);
+  assert.ok(mindWith().signal({ signal: 'problems', change: 'clear', count: 0, now: T0, mood: 'working' }).play in REACTIONS.problems_clear.acts);
+  for (const mood of ['night', 'meeting', 'alert']) assert.equal(mindWith().signal({ signal: 'problems', change: 'clear', count: 0, now: T0, mood }).play, undefined, mood);
+  // the editor's tests, builds, commits, pushes and failures are the signals Claude Code's hooks send
+  assert.ok(mindWith().signal({ signal: 'tests', ok: false, now: T0, mood: 'idle' }).play in REACTIONS.tests_fail.acts);
+});

@@ -56,14 +56,14 @@ The mind is built (`mind/`, its contract in `mind/README.md`, its record in `doc
 
 Everything stays on the machine: what the hooks see is read there and never sent anywhere. Reactions are described by the kind of work; what is particular to one of the author's projects (a mark Sage shows for it) is in the bridge's local config.
 
-Some of these reach the mind already as one act each (a new session, tests, builds, pushes, deploys, a merge conflict, a compaction, a Stop, waiting, late at night, and the kind of work a session is doing, an agent sent out or back: the signals in `mind/README.md`); what is left of those rows is the rest of what Sage does there (watching then proud, a project's mark, suggesting sleep), and the other rows.
+Some of these reach the mind already as one act each (a new session, tests, builds, pushes, deploys, a merge conflict, a compaction, a Stop, waiting, late at night, and the kind of work a session is doing, an agent sent out or back; and from VS Code through `tools/vscode`, a save, a build or a test, a debug session starting, a commit, a push and its errors going up or to none: the signals in `mind/README.md`); what is left of those rows is the rest of what Sage does there (watching then proud, a project's mark, suggesting sleep), and the other rows.
 
 | What happens | Where it is read | What Sage does |
 |---|---|---|
 | A Claude Code session starts | SessionStart, its working directory | hello, and that project's mark on its face for a moment, if the local config gives one |
 | The author answers or approves | UserPromptSubmit | pleased to be looked at, then back to work |
 | Tests run and pass, or fail | PostToolUse on the test commands | watches, then proud, or worried and looking for the bug |
-| Type errors | the type checker's output | squints |
+| Type errors | VS Code's Problems panel (`tools/vscode`), or the type checker's output | squints (for now a glance when they go up while idle, a nod when none are left) |
 | A production or release build | the build commands | waits, then content |
 | A heavy job at low priority | `nice -n 19` | settles in to wait, patient |
 | A render, a gate saying it is ready | the render and gate commands | watches the film, happy when it is ready |
@@ -77,6 +77,7 @@ Some of these reach the mind already as one act each (a new session, tests, buil
 | Late at night | the clock | yawns, then suggests sleep |
 | The author is away, then back | macOS idle time, the screen locked | dozes; hello on return |
 
+- **VS Code** (`tools/vscode`, built: `docs/HISTORY.md`). Left: installing it on this Mac (the author, once it is reviewed), and seeing it in a real VS Code, where it has not run yet (its tests run it against a fake one). Acts made for it, each a proposal for a sheet first: a task or a test starting, Sage settling in to watch a run (`holo_term` is at home in the working mood, so played from idle it would leave the board there until the bridge's mood comes back); a save, a small mark of its own rather than its antenna; the errors going up, a worried look at their number thrown from its lens, as its battery is; a debug session ending. A push made in a terminal is seen by VS Code's git too, so a push Claude makes may be told twice (the mind's minute between pushes keeps it one act); a commit made anywhere but VS Code's own commit is not told by it.
 - **The Mac's camera as a sense** (the author, 2026-12-03). If the Mac has a camera, the bridge could watch through it, for the author as a sense: whether someone is at the desk (it sleeps and wakes by that instead of half an hour without a prompt), whether you are looking at it (on the website it likes being looked at: it would look back), its eyes following your face, a wave for a hello. On the Mac and nowhere else: macOS's Vision framework finds faces, where they look and hands, on the Mac itself; no frame is stored or leaves it, and the mind is told only what happened (someone came, you looked, you waved), as with every other signal. Only if the author turns it on, with the camera permission asked for Desk Sage, and the camera's light then shows it is on. What it costs in the Mac's processor at a few frames a second is to measure first.
 
 ## Phase 5: the gallery

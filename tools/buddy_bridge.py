@@ -24,6 +24,9 @@ longhaul after 10 min), and with no bridge it fidgets and answers taps on its ow
 Chat and Cowork have no hooks, so a small helper (tools/appwatch, its own login
 item) reads the Claude app's accessibility tree and posts page states to /app.
 
+VS Code itself has a small extension (tools/vscode) that posts to /editor the kind of thing that happened in the
+editor (a save, a build or a test ending, a debug session, a commit, a push, its error count), never more.
+
 Two Claude accounts (personal and work) can run side by side, each as its own
 copy of the app, the work one with its own data folder (Claude-Work) and Claude Code settings
 (~/.claude-work, which has the same hooks and status line). Both feed the same mood, and the usage
@@ -157,12 +160,17 @@ WORK_WINDOW = 10                        # the kind of the moment: what most tool
 THINK_AFTER = 15                        # no call started or running this long while a session works: thinking
 WORK_EVERY = 1                          # while a session works and you're around, the mind is told the kind this often
 RUNNING_AT_MOST = 30 * 60               # a call never answered (interrupted) stops counting as running after this
+# What VS Code tells (tools/vscode, POST /editor): a kind of this list, and besides it only `ok`, a count and the
+# window's random token; anything else is refused, so nothing else can come in.
+EDITOR_KINDS = {"save", "build_start", "test_start", "task_start", "build", "test", "task", "command",
+                "debug_start", "debug_end", "commit", "push", "problems"}
+EDITOR_LONGEST = 512                    # bytes: a message is a few dozen
 # Sage's mind (mind/, a Node process; see class Mind): it chooses the acts, the bridge keeps the moods. The contract
 # between the two is mind/README.md: its protocol, and the signals the bridge sends (these, and no others).
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
 MIND_PROTOCOL = 1
 MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollback", "lint", "big_diff", "done", "compact", "hello",
-                "oops", "waiting", "idle", "busy", "work", "usage", "tap", "shake", "moved", "spun")
+                "oops", "waiting", "idle", "busy", "work", "save", "debug", "problems", "usage", "tap", "shake", "moved", "spun")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
@@ -231,6 +239,22 @@ def work_kind(p):
     if name == "Bash":
         return bash_work((p.get("tool_input") or {}).get("command") or "")
     return WORK_TOOLS.get(name)
+
+
+def editor_message(p):
+    """A message from the VS Code extension as the bridge takes it, and why not when it is refused: a kind of
+    EDITOR_KINDS, `ok` true or false, `count` a whole number, `window` a short random token, and no other key."""
+    if not isinstance(p, dict) or not set(p) <= {"kind", "ok", "count", "window"}:
+        return None, "only kind, ok, count and window"
+    if p.get("kind") not in EDITOR_KINDS:
+        return None, "not a kind the bridge knows"
+    if "ok" in p and not isinstance(p["ok"], bool):
+        return None, "ok is true or false"
+    if "count" in p and (type(p["count"]) is not int or not 0 <= p["count"] <= 1_000_000):
+        return None, "count is a whole number"
+    if "window" in p and not (isinstance(p["window"], str) and re.fullmatch(r"[a-z0-9]{1,16}", p["window"])):
+        return None, "window is a short token"
+    return p, ""
 
 
 def art_acts(path):
@@ -1014,6 +1038,7 @@ class Buddy:
         # and the agents out (agent_id -> when it started)
         self.calls, self.running, self.agents = [], {}, {}
         self.next_work = 0.0
+        self.errors = {}                          # the editor's error count, by its window's token
         self.napping = False                      # POST /nap: asleep now, whatever works, until it is woken
         self.started = time.time()                # counts as you being around, until it knows better
         self.load_state()
@@ -1199,6 +1224,34 @@ class Buddy:
             if act != "":
                 return act
         return ""
+
+    def editor(self, p):
+        """What happened in VS Code (tools/vscode, POST /editor), a kind and nothing more, told to Sage's mind as its
+        signals: tests, a build, a commit, a push and a failure as from Claude Code's hooks; a save, a debug session and
+        the editor's errors going up, down or to none as its own. A task or a test starting is only logged: Sage has no
+        act for it yet."""
+        kind, ok = p["kind"], p.get("ok")
+        log.info("editor: %s%s", kind, "" if ok is None else " worked" if ok else " failed")
+        if kind in ("build", "test") and ok is not None:
+            self.react("build" if kind == "build" else "tests", ok=ok)
+        elif kind in ("task", "command") and ok is False:
+            self.react("oops")
+        elif kind in ("commit", "push"):
+            self.react(kind, ok=True)
+        elif kind == "save":
+            self.react("save")
+        elif kind in ("debug_start", "debug_end"):
+            self.react("debug", phase=kind[6:])
+        elif kind == "problems" and "count" in p:
+            n, window = p["count"], p.get("window", "")
+            with self.lock:
+                before = self.errors.pop(window, None)
+                self.errors[window] = n
+                while len(self.errors) > 20:                 # (windows long closed)
+                    self.errors.pop(next(iter(self.errors)))
+            # (the first count of a window is where it starts, not a change)
+            if before is not None and n != before:
+                self.react("problems", count=n, change="clear" if n == 0 else "up" if n > before else "down")
 
     def external(self, sid, state, stale=None, account=PERSONAL):
         """State from a non-hook source (the app watcher for Chat and Cowork)."""
@@ -2203,6 +2256,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._reply(204)                      # answer first so the hook never waits on us
             try: buddy.hook(json.loads(body or b"{}"))
             except Exception as e: log.info("bad hook payload: %s", e)
+        elif self.path == "/editor":              # from the VS Code extension (tools/vscode): a kind, never more
+            try: p = json.loads(body) if len(body) <= EDITOR_LONGEST else None
+            except ValueError: p = None
+            msg, why = editor_message(p)
+            if msg is None:
+                self._reply(400, why.encode() if p is not None else b"a short JSON object"); return
+            self._reply(204)
+            try: buddy.editor(msg)
+            except Exception as e: log.info("editor message failed: %s", e)
         elif self.path == "/app":
             self._reply(204)
             try: buddy.app.snapshot(json.loads(body or b"{}"))

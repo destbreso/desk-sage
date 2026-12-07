@@ -11,6 +11,8 @@ export const SIGNALS = {
   oops: 'a failed tool call', waiting: 'waiting for the author', idle: 'idle, about once a minute',
   busy: 'a session working, every minute or two (with the author away, or from a bridge older than the work signal)',
   work: 'what a working session is doing, about once a second: its kind (read, search, write, run, think), or an agent sent out (delegate) or back (returned)',
+  save: 'a file saved in the editor', debug: 'a debug session started or ended in the editor',
+  problems: 'the errors in the editor went up, down or to none',
   tap: 'a tap on the glass', shake: 'moved hard for a while', moved: 'slid, tilted or nudged', spun: 'spun on the desk', usage: 'the Claude usage left (its battery)', commit: 'a git commit',
 };
 
@@ -48,6 +50,13 @@ export const REACTIONS = {
   // a failed tool call: a start, and it shakes it off
   oops: { on: [{ signal: 'oops' }], what: 'a failed tool call', priority: 'work', cooldown: 20, acts: { work_oops: 1 } },
   commit: { on: [{ signal: 'commit' }], what: 'a commit', priority: 'work', cooldown: 60, acts: { nod: 1 } },
+  // what you do in the editor (tools/vscode): its tests, builds, commits, pushes and failures come as the signals above;
+  // these are its own, with acts Sage already has. A save only while idle (while Claude works the work signal shows
+  // it), and rarely, as you save every few seconds; more errors only while idle (they come and go as Claude edits too)
+  save: { on: [{ signal: 'save', mood: 'idle' }], what: 'a file saved', priority: 'idle', cooldown: 240, acts: { fidget_antenna: 2, fidget_mark: 1 } },
+  debug: { on: [{ signal: 'debug', phase: 'start' }], what: 'a debug session started', priority: 'work', cooldown: 120, acts: { glyph_scan: 2, fidget_look: 1 } },
+  problems_up: { on: [{ signal: 'problems', change: 'up', mood: 'idle' }], what: 'more errors in the editor', priority: 'idle', cooldown: 300, acts: { fidget_glance: 1 } },
+  problems_clear: { on: [{ signal: 'problems', change: 'clear' }], what: 'no errors left in the editor', priority: 'idle', cooldown: 180, acts: { nod: 2, done_glider: 1 } },
   // what a working session is doing (sheet 28), told every second while the author is around and played by the mind
   // itself (mind.mjs, work): an act for the kind of the moment once the last act is over and a breath of the working
   // loop has passed, none of its acts again within `rest` seconds; an agent sent out or back goes first. Below every

@@ -1,0 +1,46 @@
+{
+  "name": "sage-editor",
+  "displayName": "Desk Sage: the editor",
+  "description": "Tells Desk Sage's bridge on this Mac what kind of thing happened in VS Code: a save, a build, a test, a debug session, a commit, a push, the number of errors. Never your code, files or commands.",
+  "version": "0.1.0",
+  "publisher": "desk-sage",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/destbreso/desk-sage.git",
+    "directory": "tools/vscode"
+  },
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Desk Sage",
+      "properties": {
+        "deskSage.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Tell Desk Sage's bridge what kind of thing happens in the editor."
+        },
+        "deskSage.port": {
+          "type": "number",
+          "default": 47823,
+          "description": "The port of Desk Sage's bridge on this Mac (127.0.0.1)."
+        }
+      }
+    }
+  }
+}

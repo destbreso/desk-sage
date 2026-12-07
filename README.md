@@ -64,6 +64,8 @@ python3 tools/buddy_bridge.py --emulator
 
 The first command adds the hooks to your Claude Code settings. It backs them up first, and running it twice changes nothing. Then open http://127.0.0.1:47823/emulator/ and work as usual. While Claude works, Sage shows you what kind of work it is. It reads a page when Claude reads, and sweeps the desk with its light when Claude searches. It types when Claude writes. When Claude sends agents out, little copies of Sage roll off the desk. It looks up when Claude is waiting for you, and reacts to your tests, builds, commits and pushes. A click on it is a tap, and its mind decides what that tap means.
 
+If you work in VS Code, there's a small extension in `tools/vscode`. It tells Sage when you save, build, test, debug, commit or push, and how many errors you have. It never sends your code, a file's name or a command. Its [README](tools/vscode/README.md) says how to install it.
+
 The button at the top cuts the link to the bridge. Use it to watch Sage lose your Mac, carry on alone with its antenna dark, and light up again when the link comes back.
 
 Stop the bridge with Ctrl+C. `python3 tools/install_hooks.py --uninstall` takes the hooks out again.
@@ -105,7 +107,7 @@ The one on the right is the emulator in its Realistic mode. Sage plays in the pr
 
 - **Sage itself** (`design/`). It's drawn as code, with the same face and mind it has on destbreso.com. Open `design/sage.html` in a browser to play every mood and act it has. Sage isn't open source, but you can run it, just as it is, on a device of your own (CC BY-NC-ND 4.0, see [LICENSE-ART.md](LICENSE-ART.md)).
 - **The firmware** for the Waveshare ESP32-S3-LCD-1.3 prism. The board draws each frame itself from small drawing instructions, and the frames are compressed, so a lot of animation fits. It feels being tapped, tilted, slid, shaken and spun through its motion sensor, and Sage's body answers. It can get new animations over Wi-Fi without being flashed again.
-- **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code and to what the terminal runs, and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
+- **The bridge** (`tools/buddy_bridge.py`) runs on my Mac. It listens to Claude Code, to what the terminal runs and to VS Code (through a small extension in `tools/vscode`), and talks to the board over USB or Wi-Fi. Next to it runs **Sage's mind** (`mind/`), which decides what Sage does. The mind only hears what kind of thing happened, never what I typed or ran.
 - **The emulator** (`emulator/`) is a web page that plays the frames exactly like the board does. It plugs into the bridge as if it were the board, so I can build and try everything before it goes to the board.
 - **How a moment reaches the glass** ([docs/figures/flow.html](docs/figures/flow.html)) is an interactive figure. It simulates a quarter of an hour of my work, from a Claude Code hook all the way to the board.
 - **How to build one** ([docs/BUILD.md](docs/BUILD.md)) tells you what to buy, where to get it and what it costs. The device itself is about US$27.

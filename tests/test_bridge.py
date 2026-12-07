@@ -1097,6 +1097,79 @@ class MindPath(BridgeTest):
         self.assertFalse(any("tap_hello" in c for c in self.b.dev.sent))
 
 
+class EditorPath(BridgeTest):
+    """What happens in VS Code (tools/vscode, POST /editor): a kind and nothing more, told to the mind as its signals."""
+    def make(self):
+        return bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False, mind=FakeMind({"save": "fidget_antenna", "tests": "holo_tests"}))
+
+    def told(self, *messages):
+        self.b.mind.told.clear()
+        for m in messages:
+            msg, why = bridge.editor_message(m)
+            self.assertIsNotNone(msg, why)
+            self.b.editor(msg)
+        return [(s, {k: v for k, v in c.items() if k != "mood"}) for s, c in self.b.mind.told]
+
+    def test_only_a_kind_ok_a_count_and_a_window_come_in(self):
+        for bad in (None, [], "save", {"kind": "save", "file": "/a/b.js"}, {"kind": "save", "path": "x"}, {"kind": "open"},
+                    {"kind": "test", "ok": "yes"}, {"kind": "test", "ok": 1}, {"kind": "problems", "count": -1},
+                    {"kind": "problems", "count": 2.5}, {"kind": "problems", "count": True}, {"kind": "problems", "count": 3, "window": "../x"},
+                    {"kind": "command", "ok": False, "command": "rm -rf /"}, {"kind": "push", "branch": "main"}):
+            self.assertIsNone(bridge.editor_message(bad)[0], bad)
+        for good in ({"kind": "save"}, {"kind": "test", "ok": False}, {"kind": "problems", "count": 0, "window": "k3j9x2a"}):
+            self.assertEqual(bridge.editor_message(good)[0], good)
+
+    def test_each_kind_as_the_minds_signal(self):
+        self.assertEqual(self.told({"kind": "test", "ok": False}, {"kind": "build", "ok": True}, {"kind": "commit"}, {"kind": "push"},
+                                   {"kind": "command", "ok": False}, {"kind": "task", "ok": False}, {"kind": "command", "ok": True},
+                                   {"kind": "save"}, {"kind": "debug_start"}, {"kind": "debug_end"}, {"kind": "test_start"}, {"kind": "build_start"}),
+                         [("tests", {"ok": False}), ("build", {"ok": True}), ("commit", {"ok": True}), ("push", {"ok": True}), ("oops", {}), ("oops", {}),
+                          ("save", {}), ("debug", {"phase": "start"}), ("debug", {"phase": "end"})])
+        self.assertIn("e fidget_antenna", self.b.dev.sent)
+
+    def test_the_errors_by_window_up_down_and_to_none(self):
+        told = self.told({"kind": "problems", "count": 2, "window": "a"}, {"kind": "problems", "count": 5, "window": "a"},
+                         {"kind": "problems", "count": 0, "window": "b"},                 # another window: where it starts
+                         {"kind": "problems", "count": 1, "window": "a"}, {"kind": "problems", "count": 1, "window": "a"},
+                         {"kind": "problems", "count": 0, "window": "a"})
+        self.assertEqual(told, [("problems", {"count": 5, "change": "up"}), ("problems", {"count": 1, "change": "down"}),
+                                ("problems", {"count": 0, "change": "clear"})])
+
+    def test_the_route_on_this_machine_only(self):
+        import threading, urllib.request, urllib.error
+        server = bridge.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        with mock.patch.object(bridge, "buddy", self.b):
+            def post(body, headers={}):
+                req = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/editor", data=body, method="POST",
+                                             headers={"Content-Type": "application/json", **headers})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r: return r.status
+                except urllib.error.HTTPError as e: return e.code
+            self.b.mind.told.clear()
+            self.assertEqual(post(b'{"kind": "test", "ok": false}'), 204)
+            for _ in range(200):                                 # (it answers first, so the editor never waits, then tells)
+                if self.b.mind.told: break
+                time.sleep(0.01)
+            self.assertEqual(self.b.mind.told[0][0], "tests")
+            self.assertEqual(post(b'{"kind": "save", "file": "/secret.js"}'), 400)
+            self.assertEqual(post(b'not json'), 400)
+            self.assertEqual(post(b'{"kind": "save", "pad": "' + b"x" * 600 + b'"}'), 400)
+            self.assertEqual(post(b'{"kind": "save"}', {"Origin": "https://example.com"}), 403)   # another site's page
+            time.sleep(0.2)
+            self.assertEqual(len(self.b.mind.told), 1)
+        self.assertNotIn("secret", json.dumps(self.b.mind.told))
+
+    def test_the_extension_reads_tests_and_builds_by_the_bridges_own_patterns(self):
+        with open(os.path.join(bridge.ROOT, "tools", "vscode", "kinds.js")) as f:
+            kinds = f.read()
+        tests = next(p for p, good, _ in bridge.COMMANDS if good == "tests")
+        builds = next(p for p, good, _ in bridge.COMMANDS if good == "build")
+        self.assertIn(f"const TESTS = /{tests}/;", kinds)
+        self.assertIn(f"const BUILDS = /{builds}/;", kinds)
+
+
 class MindFallback(BridgeTest):
     """Without a mind, or with one that is not ready or does not answer: the plain events the art holds, and the board's
     own choice of a tap and a fidget."""
