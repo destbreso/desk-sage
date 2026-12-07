@@ -3,7 +3,7 @@ version 8's flags read by the bridge as the board reads them.
 
     python3 -m unittest discover -s tests
 """
-import importlib.util, os, struct, tempfile, unittest
+import http.client, http.server, importlib.util, os, struct, tempfile, threading, unittest
 
 _spec = importlib.util.spec_from_file_location("export_frames", os.path.join(os.path.dirname(__file__), "..", "tools", "export_frames.py"))
 bake = importlib.util.module_from_spec(_spec)
@@ -59,3 +59,37 @@ class VersionEight(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheBakeServer(unittest.TestCase):
+    """The page the bake serves and what it posts back answer only this machine's own callers, as the bridge does."""
+    def setUp(self):
+        self.page = bake.H.page
+        bake.H.page = b"<html>the page</html>"
+        self.addCleanup(setattr, bake.H, "page", self.page)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bake.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        self.port = srv.server_address[1]
+        self.addCleanup(bake.result.clear); self.addCleanup(bake.done.clear)
+
+    def request(self, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        r.read(); c.close()
+        return r.status
+
+    def test_its_own_page_is_served_and_heard(self):
+        self.assertEqual(self.request("GET", "/"), 200)
+        self.assertEqual(self.request("GET", "/", headers={"Host": "localhost:%d" % self.port, "Sec-Fetch-Site": "none"}), 200)
+        self.assertEqual(self.request("POST", "/error", b"boom", {"Origin": "http://127.0.0.1:%d" % self.port, "Sec-Fetch-Site": "same-origin"}), 200)
+        self.assertEqual(bake.result.get("error"), "boom")
+
+    def test_another_site_s_page_and_a_rebound_name_are_refused(self):
+        for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"},
+                        {"Sec-Fetch-Site": "same-site"}, {"Host": "rebound.example:%d" % self.port}):
+            self.assertEqual(self.request("POST", "/meta", b"{}", headers), 403, headers)
+            self.assertEqual(self.request("POST", "/finish", b"", headers), 403, headers)
+        self.assertEqual(self.request("GET", "/", headers={"Host": "rebound.example:%d" % self.port}), 403)
+        self.assertEqual(bake.result, {}, "nothing it posted was taken")

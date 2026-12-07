@@ -647,13 +647,32 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _local(self):
+        """Only this machine's own callers, as the bridge's server: a request to 127.0.0.1 or localhost on its port (so a
+        rebound DNS name cannot), from no web page but its own (Origin), and nothing another site's page includes
+        (Sec-Fetch-Site). Otherwise any page open while it runs could post frames and /finish, and have a sage.bin of
+        its own written. Checked before a body is read."""
+        port = self.server.server_address[1]
+        here = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if self.headers.get("Host") in here and not (origin and origin.split("://", 1)[-1] not in here) and site not in ("cross-site", "same-site"):
+            return True
+        self.close_connection = True
+        self.send_error(403, "the bake answers only its own page")
+        return False
+
     def do_GET(self):
+        if not self._local():
+            return
         if self.page is not None and urlparse(self.path).path == "/":
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers()
             self.wfile.write(self.page); return
         super().do_GET()
 
     def do_POST(self):
+        if not self._local():
+            return
         u = urlparse(self.path); n = int(self.headers.get("Content-Length", 0)); body = self.rfile.read(n)
         q = parse_qs(u.query)
         if u.path == "/meta":
