@@ -140,6 +140,12 @@
   // (k - 6) * 5 and swing m - 1; then as many forward and back (toward you positive), then as many turned (spun on
   // the desk). Each is a pose of its own, not an animation: no cartoon() springs between them.
   const BALANCE_DEG = 5, BALANCE_STEPS = 13, BALANCE_SWING = 150;
+  // It leans uphill, against the slope, to stay upright in the room, so the edge it would slide toward is on the side
+  // opposite its lean. Holding still it braces, worried, its eyes on that edge; swung further into its lean
+  // it hauls, eyes squeezed; swung back toward the edge it is startled, its eyes on it. Under 6 degrees, calm.
+  const balancePhase = (th, thv) => { const s = Math.sign(th); return !s || Math.abs(th) < 6 ? "calm" : thv * s > 40 ? "haul" : thv * s < -40 ? "alarm" : "hold"; };
+  // Sideways, falling: its eyes on where it falls, startled from 6 degrees. A variant the board no longer shows, and the
+  // body balanceFight keeps.
   function balancePose(th, thv) {
     const r = (th * Math.PI) / 180, a = Math.abs(th);
     return {
@@ -153,8 +159,20 @@
       squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,                         // back on both feet, fast: a small squash
     };
   }
-  // Forward and back: falling toward you it looks down where it would land; falling back, marked more (the author), it
-  // leans further, is startled, looks up, bends its knees and hops on its treads as it swings back.
+  // Sideways, fighting to keep its balance: balancePose's body on its uphill foot, the downhill one lifted; its eyes on
+  // the edge it would slide toward and the effort as balancePhase says, its knees a little bent.
+  function balanceFight(th, thv) {
+    const a = Math.abs(th), u = Math.min(1, a / 20), ph = balancePhase(th, thv), p = balancePose(th, thv);
+    return { ...p,
+      look: ph === "alarm" ? [q(-Math.sign(th) * 0.9), 0.35] : [q(-Math.sign(th) * u), q(0.35 * u)],
+      eyes: ph === "alarm" ? "startled" : null, squeezed: ph === "haul", mood: ph === "calm" ? "calm" : "worried",
+      crouch: q(a >= 3 ? Math.min(4, 0.5 + a * 0.08 + (ph === "haul" ? 1.5 : 0)) : 0, 0.25), shut: ph === "hold" && a >= 15 ? 0.25 : 0,
+      squash: q(ph === "haul" ? -0.2 : ph === "hold" ? -0.08 : p.squash, 0.02), nod: ph === "haul" ? 1.5 : 0,
+      ...(ph === "calm" ? {} : { antenna: 1 }) };
+  }
+  // Forward and back, falling: toward you it looks down where it would land; back, marked more
+  // (the author), it leans further, is startled, looks up, bends its knees and hops on its treads as it swings back. A
+  // variant the board no longer shows.
   function pitchPose(th, thv) {
     const r = (th * Math.PI) / 180, a = Math.abs(th), back = th < 0;
     return {
@@ -166,6 +184,33 @@
       lift: q(back && thv < -60 ? Math.min(4, -thv / 40) : 0, 0.25),
       mood: a < 6 ? "calm" : a < 18 ? "worried" : "upset",
       squash: a < 4 && Math.abs(thv) > 60 ? -0.3 : 0,
+    };
+  }
+  // Forward and back, fighting to keep its balance: tipped toward you it leans back, the edge in front of
+  // it, and looks down at it; tipped away it leans toward you and looks over its shoulder at the edge behind. It plants
+  // itself a little side-on, as a rope is pulled in a tug of war, because head-on a lean toward you or away all but
+  // vanishes; rocked onto the uphill edge of its treads, the downhill end off the floor; knees bent, hunkered; its head
+  // nearer level and lagging the swing, turned back toward the edge; the antenna whipping against the swing.
+  function pitchFight(th, thv) {
+    const r = (th * Math.PI) / 180, a = Math.abs(th), u = Math.min(1, a / 25), back = th < 0, ph = balancePhase(th, thv);
+    // (a share of the lean taken by the treads, the rest by the body over its hips: 1.2 of it back, marked more as the
+    // author chose, 1.0 forward)
+    const rock = r * (back ? 0.45 : 0.4), pitch = r * (back ? 0.75 : 0.6), body = rock + pitch, stance = (back ? 0.35 : -0.3) * u;
+    return {
+      rock: q(rock, 0.01), pitch: q(pitch, 0.01), yaw: q(stance, 0.02),
+      crouch: a >= 3 ? q(Math.min(6, 1 + a * 0.14 + (ph === "haul" ? 2 : ph === "alarm" ? -1 : 0)), 0.25) : 0,
+      squash: q(ph === "haul" ? -0.22 : ph === "hold" ? -0.1 : a < 4 && Math.abs(thv) > 60 ? -0.3 : 0, 0.02),
+      nod: ph === "haul" ? 2 : ph === "hold" ? 1 : 0,
+      // (tipped back its head keeps some of the lean, which is what shows it; tipped forward a head that kept it
+      // would read as drooping, so it is kept all but level)
+      bow: q((back ? -0.5 * body + 0.06 * u : -0.85 * body) - 0.0009 * thv, 0.01),
+      headYaw: q(back ? -0.85 * stance : 0.45 * u, 0.02),
+      roll: back ? 0 : q(-0.1 * u, 0.01),
+      look: back ? [0, q(0.85 * u)] : [q(u), q(-0.5 * u)],
+      shut: ph === "hold" && a >= 15 ? 0.25 : 0,
+      eyes: ph === "alarm" ? "startled" : null, squeezed: ph === "haul", mood: ph === "calm" ? "calm" : "worried",
+      antennaBend: q(Math.max(-0.6, Math.min(0.6, -0.0028 * thv)), 0.02),
+      ...(ph === "calm" ? {} : { antenna: 1 }),
     };
   }
   // Spun on the desk (sheet 23): its body turned against the spin, 13 turns 10 degrees apart from -60 to +60 (as the
@@ -184,7 +229,7 @@
   }
   const TURN_DEG = 10;
   CLIPS.balance = { home: "idle", seq: [] };
-  for (const pose of [balancePose, pitchPose, (th, thv) => turnPose((th / BALANCE_DEG) * TURN_DEG, (thv / BALANCE_SWING) * 200)])
+  for (const pose of [balanceFight, pitchFight, (th, thv) => turnPose((th / BALANCE_DEG) * TURN_DEG, (thv / BALANCE_SWING) * 200)])
     for (let k = 0; k < BALANCE_STEPS; k++)
       for (const m of [-1, 0, 1]) CLIPS.balance.seq.push([drawing(pose((k - 6) * BALANCE_DEG, m * BALANCE_SWING)), 1]);
 
@@ -655,6 +700,8 @@
   });
   window.__sage = {
     FPS, D, LOOPS, TRANS, CLIPS, MOMENTS, BASE, render, at, atSeq, seqLen, meta,
+    // (poses kept as variants and not baked, for a sheet to draw)
+    variants: { balancePose, pitchPose },
     fxFor: () => "none",
     // (the bake's colour switches belong to another character's palette: Sage keeps its own colours)
     setTint() {}, setLine() {},

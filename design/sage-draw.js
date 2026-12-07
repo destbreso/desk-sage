@@ -20,7 +20,7 @@
 
   /** A pose: everything a drawing of Sage can set, in millimetres and radians. */
   const POSE = {
-    z: 0, x: 0, depth: 0, lift: 0, crouch: 0, lean: 0, pitch: 0, roll: 0, nod: 0, foot: 0, yaw: 0, headYaw: 0, wheel: 0,
+    z: 0, x: 0, depth: 0, lift: 0, crouch: 0, lean: 0, pitch: 0, rock: 0, roll: 0, nod: 0, foot: 0, yaw: 0, headYaw: 0, wheel: 0,
     // (a camera a little above it by default, so the desk and what lies on it read)
     tilt: 0.12, orbit: 0, zoom: 1, camX: 0, camY: 0, things: null, bar: 0, footSide: 1, squash: 0, antennaBend: 0, bow: 0,
     mood: "calm", look: [0, 0], shut: 0, squeezed: false, eyes: null, antenna: 0.7,
@@ -234,12 +234,16 @@
   function drawSage(ctx, pose, t = 0, extra) {
     const g = flat(ctx);
     const p = { ...POSE, ...pose };
-    const cam = cameraFor(p), S = Sage3D.scene(cam), { frame, rotX, rotY, rotZ, mul } = Sage3D;
-    const root = frame([p.x, p.lift, p.depth], rotY(p.yaw));
+    const cam = cameraFor(p), S = Sage3D.scene(cam), { frame, rotX, rotY, rotZ, mul, apply } = Sage3D;
+    // (rock: the whole figure rocked onto the front edge of its treads, positive, or their back edge, about the round of
+    // that edge so they stay on the floor; none, the very frame it always had)
+    const R0 = rotY(p.yaw), base = frame([p.x, p.lift, p.depth], R0);
+    const edge = [0, 6.2, p.rock > 0 ? 15.8 : -9.8], R = p.rock ? mul(R0, rotX(p.rock)) : R0;
+    const root = p.rock ? frame(base.pos.map((v, i) => v + apply(R0, edge)[i] - apply(R, edge)[i]), R) : base;
     g.lineCap = "round"; g.lineJoin = "round"; g.globalAlpha = 1;
 
     // the prism's glow on the floor under it, so a view from above has ground
-    S.custom({ w: root.at([0, 0, 0]), bias: -1e6, draw(gg) { onFloor(gg, cam, root.at([0, 0, 0]), () => { gg.globalAlpha = 0.08; gg.fillStyle = T.green; gg.beginPath(); gg.ellipse(0, 0, 46, 40, 0, 0, Math.PI * 2); gg.fill(); }); } });
+    S.custom({ w: base.at([0, 0, 0]), bias: -1e6, draw(gg) { onFloor(gg, cam, base.at([0, 0, 0]), () => { gg.globalAlpha = 0.08; gg.fillStyle = T.green; gg.beginPath(); gg.ellipse(0, 0, 46, 40, 0, 0, Math.PI * 2); gg.fill(); }); } });
     if (p.charger) S.box({ f: root, c: [0, 1.25, 3], W: 68, H: 2.5, D: 52, r: 1.2, tones: PAD, bias: -1e5,
       faces: { top(gg, w, h) { gg.globalAlpha = 0.35 + 0.35 * p.charger; gg.fillStyle = T.green; gg.beginPath(); gg.ellipse(w / 2, h / 2, w * 0.3, h * 0.3, 0, 0, Math.PI * 2); gg.fill(); } } });
 
