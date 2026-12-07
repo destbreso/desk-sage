@@ -1475,8 +1475,62 @@ class PanelPieces(BridgeTest):
         self.b.wake()
         self.assertNotEqual(self.mood(), "night")
 
+    def firmware(self, refuses_minutes=False):
+        """A board answering as firmware/src/main.cpp does, a moment later; one that refuses "C idle" stands for a
+        firmware that never knew it."""
+        b = self.b
+        class Firmware(FakeDevice):
+            look, idle, g = "c", 3, 0.15
+            def send(dev, cmd, quiet=False):
+                dev.sent.append(cmd)
+                answer = None
+                if cmd.startswith("C idle "):
+                    if refuses_minutes: answer = "err use: C [on|off|a|b|c]"
+                    else: dev.idle = int(cmd[7:])
+                elif cmd in ("C a", "C b", "C c"): dev.look = cmd[2]
+                elif cmd.startswith("T "): dev.g = float(cmd[2:]); answer = f"ok threshold={dev.g:.2f}g"
+                elif cmd == "i": answer = f"ok imu=on peak=0.00g taps=0 threshold={dev.g:.2f}g"
+                if cmd.startswith("C ") and not answer:
+                    answer = f"ok clock=off look={dev.look} idle={dev.idle} time=14:32"
+                if answer:
+                    threading.Timer(0.02, b.board_line, [answer]).start()
+                return True
+        b.dev, b.board_wait = Firmware(), 0.3
+        return b.dev
+
+    def test_the_tap_threshold_shown_is_the_boards_own(self):
+        self.firmware()
+        self.b.resend()
+        self.assertIn("i", self.b.dev.sent)                  # asked as it connects: its answer says its threshold
+        self.b.board_line("ok imu=on peak=0.00g taps=0 threshold=0.15g")
+        self.assertEqual(self.b.settings()["tap_g"], 0.15)
+        self.b.board_line("ok threshold=0.30g")              # and what it says to a T
+        self.assertEqual(self.b.settings()["tap_g"], 0.3)
+
+    def test_until_the_board_says_them_its_settings_are_not_known(self):
+        # config.json says what the bridge gives the board, not what the board has: the panel shows the firmware's first
+        # values as placeholders until the board says its own
+        self.write_config({"clock_look": "a", "clock_idle": 9, "tap_g": 0.4})
+        said = self.b.settings()
+        self.assertEqual((said["clock_look"], said["clock_idle"], said["tap_g"]), (None, None, None))
+        self.assertEqual(self.b.panel_state()["board_first"], {"clock_look": "c", "clock_idle": 3})
+        self.b.board_line("ok clock=off look=a idle=9 time=14:32")
+        said = self.b.settings()
+        self.assertEqual((said["clock_look"], said["clock_idle"]), ("a", 9))
+        self.b.board_line("clock on")                       # (a change of state keeps what it said of its look)
+        self.assertEqual(self.b.settings()["clock_look"], "a")
+
+    def test_a_setting_answers_with_what_the_board_took(self):
+        self.firmware(refuses_minutes=True)
+        code, said = self.b.set_settings({"clock_look": "b", "clock_idle": 5, "tap_g": 0.2})
+        self.assertEqual(code, 200)
+        self.assertEqual((said["clock_look"], said["tap_g"]), ("b", 0.2))
+        self.assertEqual(said["clock_idle"], 3)             # it refused the minutes: still its own, not the 5 asked
+        self.assertEqual(self.config()["clock_idle"], 5)    # (kept, for a board that takes them)
+
     def test_the_settings_it_may_change_kept_and_given_to_the_board(self):
         self.write_config({"slack_token": "xoxp-secret", "calendar_ics": "https://secret.example/cal", "slack_vips": ["Someone Secret"], "mind": "/x/mind/sage-mind.mjs"})
+        self.firmware()
         code, said = self.b.set_settings({"tap_g": 0.2, "clock_look": "b", "clock_idle": 5, "slack_vip_minutes": 45})
         self.assertEqual(code, 200)
         self.assertEqual({k: said[k] for k in ("tap_g", "clock_look", "clock_idle", "slack_vip_minutes", "mind")}, {"tap_g": 0.2, "clock_look": "b", "clock_idle": 5, "slack_vip_minutes": 45, "mind": True})

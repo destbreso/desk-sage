@@ -187,6 +187,9 @@ BOARD_COMMANDS = [                      # (pattern, the start of the board's ans
 BOARD_WAIT = 2.5                        # seconds a board command waits for the board's answer
 INBOX = 2000                            # the board's lines waiting to be acted on, at most (about 80 s of frame times)
 WRITE_TIMEOUT = 1.0                     # seconds a line to the board may take to write before the write fails
+# the board's own first values for the clock, as firmware/src/main.cpp starts them: shown by the panel as placeholders
+# until the board says its own (it has no question for them, only commands that change them)
+BOARD_FIRST = {"clock_look": "c", "clock_idle": 3}
 SETTINGS = {                            # the panel's settings: config.json's key, and what a value must be
     "clock_look": lambda v: v in ("a", "b", "c"),
     "clock_idle": lambda v: type(v) is int and 0 <= v <= 240,
@@ -1228,6 +1231,7 @@ class Buddy:
         # answers awaited, the mind's recent decisions, the readouts on, and the mind switched off from it
         self.listeners, self.state_streamed, self.decisions, self.waiters = [], None, [], []
         self.playing, self.clock, self.wifi, self.seen_at, self.next_wifi = None, None, None, 0.0, 0.0
+        self.tap_g = None               # the board's tap threshold as it last said it ("i", "T"), None until then
         self.board_lock, self.board_wait = threading.Lock(), BOARD_WAIT
         self.readouts = {"turns": False, "frames": False}
         self.lengths = art_lengths(art) if art else {}
@@ -1851,7 +1855,7 @@ class Buddy:
                      "napping": self.napping, "battery": None if frac is None else round(1 - frac, 3), "playing": playing, "clock": self.clock,
                      "board": {"seen_at": round(self.seen_at, 1), "wifi": self.wifi}, "decisions": list(self.decisions), "readouts": dict(self.readouts)}
         state["mind"] = None if not self.mind and not self.mind_factory else {"ready": self.mind_up(), "acts": getattr(self.mind, "acts", 0), "off": self.mind_off}
-        state["settings"] = self.settings()
+        state["settings"], state["board_first"] = self.settings(), dict(BOARD_FIRST)
         return state
 
     def stream_state(self):
@@ -1872,6 +1876,11 @@ class Buddy:
                     w["line"] = text
                     w["done"].set()
                     break
+        m = re.search(r"\bthreshold=(\d+(?:\.\d+)?)g\b", text)       # ("i" and "T" both say it)
+        if m:
+            with self.lock:
+                self.tap_g = round(float(m.group(1)), 2)
+            return self.stream_state()
         m = re.match(r"ok clock=(on|off|idle) look=([abc]) idle=(\d+) time=(\d\d:\d\d|--:--)", text)
         if m:
             with self.lock:
@@ -1920,9 +1929,12 @@ class Buddy:
         self.stream_state()
 
     def settings(self):
-        cfg, clock = read_config(), self.clock or {}
-        return {"clock_look": cfg.get("clock_look") or clock.get("look"), "clock_idle": cfg.get("clock_idle", clock.get("idle")),
-                "tap_g": cfg.get("tap_g"), "mind": not self.mind_off, "slack_vip_minutes": int(round(self.letter_hold() / 60))}
+        """The panel's settings as they are: the board's from what the board last said (the clock's from an "ok clock="
+        answer, the tap's from "i" or "T"), None until it has said them, never what config.json asks of it; the
+        bridge's own (the mind, Slack's hold) from the bridge."""
+        clock = self.clock or {}
+        return {"clock_look": clock.get("look"), "clock_idle": clock.get("idle"), "tap_g": self.tap_g,
+                "mind": not self.mind_off, "slack_vip_minutes": int(round(self.letter_hold() / 60))}
 
     def set_settings(self, patch):
         """Settings from the panel (POST /settings), only those of SETTINGS and only right values: kept in config.json,
@@ -1941,13 +1953,13 @@ class Buddy:
         log.info("settings: %s changed", ", ".join(sorted(patch)))       # (the names only)
         if "mind" in patch:
             self.switch_mind(patch["mind"])
-        self.board_settings(only=set(patch))
+        self.board_settings(only=set(patch), wait=True)        # (so the answer says what the board took)
         self.stream_state()
         return 200, self.settings()
 
-    def board_settings(self, only=None):
+    def board_settings(self, only=None, wait=False):
         """The board's settings the bridge keeps (the clock's look and minutes, the tap sensitivity), given to it: all
-        when it connects, or those just changed."""
+        when it connects, or those just changed, then waiting for each answer (what the board took is what it says)."""
         cfg, sends = read_config(), []
         if cfg.get("clock_look") in ("a", "b", "c") and (only is None or "clock_look" in only):
             sends.append(f"C {cfg['clock_look']}")
@@ -1956,7 +1968,10 @@ class Buddy:
         if type(cfg.get("tap_g")) in (int, float) and 0.06 <= cfg["tap_g"] <= 3.99 and (only is None or "tap_g" in only):
             sends.append(f"T {cfg['tap_g']:.2f}")
         for cmd in sends:
-            self.dev.send(cmd)
+            if wait and self.dev.connected:
+                self.board_command(cmd)
+            else:
+                self.dev.send(cmd)
 
     def switch_mind(self, on):
         """Sage's mind on or off, now: off, stopped and not started again; on, started (made, if there was none)."""
@@ -1982,6 +1997,7 @@ class Buddy:
             self.sound("waking_up")
         self.update()
         self.board_settings()                           # (the ones the bridge keeps for it: a board forgets the tap's)
+        self.dev.send("i", quiet=True)                  # and what it has: its answer says its tap threshold
 
     def sound_tick(self, now):
         """Sounds that come from time passing rather than from a hook."""
