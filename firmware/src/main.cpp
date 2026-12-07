@@ -25,8 +25,10 @@
 // other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 // Three taps on the glass (each within 700 ms of the last, each by the tap rule) put the clock on by hand while Sage
-// shows: Sage answers the first at once as ever, and the third cuts that answer short for the dissolve. A double tap
-// or a shake (short or long) takes either clock away, the same way back, and a shake does nothing else then.
+// shows: Sage answers the first at once as ever, and the third cuts that answer short for the dissolve (as a twist or
+// "C" cuts an act short). A double tap or a shake (short or long) takes either clock away, the same way back, and a
+// shake does nothing else then; the knocks that took it away never count toward three. What was owed while the clock
+// showed comes when Sage is back: the hello for the bridge's return, and an act that took a screen saver away.
 // When the time changes while it shows, only the places that change move, made of the same glyphs (sheet 27): each
 // minute as particles, rain or decode, never the same way twice running; on the hour the particles at their biggest,
 // from the colon out; at night (the green ink) the rain, slower and softer.
@@ -55,8 +57,8 @@
 //                     no reply. Any command counts as hearing from the bridge.
 //   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
 //                     a, b or c sets its look (stacked digits, one line, seven segments; c at first), kept on the board.
-//   C idle <minutes>  how long it idles before the clock comes on by itself, 0 to 240, 0 for never (3 at first), kept
-//                     with the look. Both answered "ok clock=<off|on|idle> look=<a|b|c> idle=<minutes>
+//   C idle <minutes>  how long it idles before the clock comes on by itself, 0 to 240, 0 for never (3 at first; 0 also
+//                     takes away a screen saver showing), kept with the look. Both answered "ok clock=<off|on|idle> look=<a|b|c> idle=<minutes>
 //                     time=<HH:MM|--:-->", clock=idle when it came on by itself
 //   ?                 report state: what plays, frame rate, slowest draw, the drawing's band height, the cores
 //                     drawing and where their rows meet, frames kept drawn, and free memory
@@ -66,6 +68,8 @@
 //   w <ssid>\t<password>\t<token>\t<tz>   save Wi-Fi details (USB only; tools/wifi_setup.py
 //                     sends this so the password never passes through the bridge or its log),
 //                     then restart. "w" alone forgets them.
+//   X [2|3]           as if the glass were tapped (for testing): alone, one tap given straight; 2 or 3, that many knocks
+//                     in a run, as two or three taps on the glass are
 // The board prints "tap" when the glass is tapped, "moved <g>" when it was slid, tilted or nudged (with how hard),
 // "taps 3" when the glass was tapped three times running (then "clock on" if that put the clock on),
 // "spun <turns>" when it was spun on the desk three quarters of a turn or more, "twist <degrees>" when it was
@@ -463,6 +467,7 @@ static float fps = 0;
 enum ClockState : uint8_t { CLOCK_OFF, CLOCK_LEAVING, CLOCK_FORMING, CLOCK_SHOWING, CLOCK_UNFORMING, CLOCK_RETURNING };
 static ClockState clockState = CLOCK_OFF;
 static bool clockWant = false, clockByHand = true;  // wanted on, and by a hand (a twist or "C") or else by itself, idle
+static bool helloOwed = false; static String actOwed;   // owed to Sage when it is back from the clock
 static uint32_t idleSince = 0; static int idleFidgets = 0;   // the idle wait: since when, and the fidgets played in it
 static bool clockOn() { return clockState != CLOCK_OFF; }
 static bool clockCovers() { return clockState >= CLOCK_FORMING; }    // the clock, not the player, is on the screen
@@ -532,6 +537,8 @@ static String pickAct(const char* prefix, const char* except, String& last) {
   return "";
 }
 static String lastTapAct, lastFidgetAct;
+// the act playing cut short, for the clock to come at once (three taps, a twist or "C" putting it on)
+static void cutAct() { if (A.kind[curSeq] == EVENT) { pendingEvent = pendingThen = follow = -1; settle(A.to[curSeq]); } }
 // "tap" and "fidget" are the board's own choice (pickAct); any other name is an act, or resolves per mood to the
 // one drawn for it (name_<mood>). `then` is an act to go on to at once after it. False if there is no such act.
 static bool playEvent(String n, int then = -1) {
@@ -645,25 +652,30 @@ static volatile float upX = 0, upY = 0, upZ = 1, linX = 0, linY = 0, linZ = 0, s
 static volatile float lean = 0, slide = 0, leanRate = 0, pitch = 0, pitchRate = 0, turn = 0, turnRate = 0, spinSoFar = 0;
 static volatile bool shakePending = false, movedPending = false, spunPending = false, twistPending = false;
 static volatile bool doublePending = false, triplePending = false, turnPending = false, joltPending = false;
+static volatile bool knocksReset = false; static volatile int knocksAsked = 0;   // the run started over; knocks given by "X"
 static volatile float joltPeak = 0, joltTilt = 0, joltTurn = 0; static volatile uint32_t joltMs = 0; static volatile uint8_t joltAs = 0;
 static volatile float turnOut = 0, turnNet = 0, turnAll = 0, turnPeak = 0, turnMoved = 0;
 static volatile uint32_t turnMs = 0; static volatile uint8_t turnFlags = 0;   // shook, spun, twist: bits 2, 1, 0
 static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
+// The run of knocks, kept by the motion task (or by the loop with no motion sensor). A knock at t: in the run (each 100
+// to 700 ms after the last: the second is a double tap, the third a triple), and a tap unless under 600 ms after one
+// (one tap's ringing) or the third (the clock's, never a tap of its own).
+static uint32_t lastTap = 0, lastKnock = 0; static int knocks = 0;
+static void knock(uint32_t t) {
+  bool third = false;
+  if (!lastKnock || t - lastKnock >= KNOCK_MIN_MS) {
+    knocks = lastKnock && t - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
+    lastKnock = t;
+    if (knocks == 2) doublePending = true;
+    if (knocks == 3) { triplePending = true; third = true; }
+  }
+  if (!third && t - lastTap > 600) { lastTap = t; tapCount++; tapPending = true; }
+}
+// asked of the run from the loop: started over (the knocks that took the clock away), or knocks given by "X 2" or "X 3"
+static void knocksOver() { if (imuAddr) knocksReset = true; else { knocks = 0; lastKnock = 0; } }
+static void knocksGiven(int n) { if (imuAddr) knocksAsked = n; else for (int i = 0; i < n; i++) knock(millis() + i * KNOCK_MIN_MS); }
 static void imuTask(void*) {
-  float avg = 1.f; uint32_t lastTap = 0, peakAt = 0, lastT = micros();
-  uint32_t lastKnock = 0, lastInstant = 0; int knocks = 0;   // the run of knocks: the last, the last by the tap rule, how many
-  // a knock at t: in the run (each 100 to 700 ms after the last: the second is a double tap, the third a triple), and a
-  // tap unless under 600 ms after one (one tap's ringing) or the third (the clock's, never a tap of its own)
-  auto knock = [&](uint32_t t) {
-    bool third = false;
-    if (!lastKnock || t - lastKnock >= KNOCK_MIN_MS) {
-      knocks = lastKnock && t - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
-      lastKnock = t;
-      if (knocks == 2) doublePending = true;
-      if (knocks == 3) { triplePending = true; third = true; }
-    }
-    if (!third && t - lastTap > 600) { lastTap = t; tapCount++; tapPending = true; }
-  };
+  float avg = 1.f; uint32_t peakAt = 0, lastT = micros(), lastInstant = 0;
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
@@ -690,6 +702,8 @@ static void imuTask(void*) {
       // the tap rule: a jolt over the threshold on a calm cube, not shaking, is a knock at once (Sage answers it with no
       // wait); a knock motion.h finds once its jolt has settled (short, the cube standing as it stood, however hard it
       // rattled) that the rule refused is a knock all the same, from when it began
+      if (knocksReset) { knocksReset = false; knocks = 0; lastKnock = 0; }   // the knocks that took the clock away
+      if (knocksAsked) { int n = knocksAsked; knocksAsked = 0; for (int i = 0; i < n; i++) knock(now + i * KNOCK_MIN_MS); }
       if (jolt > tapThreshold && !mo.shaking && mo.calm) { lastInstant = now; knock(now); }
       if (mo.knockPending) { mo.knockPending = false; if (!lastInstant || int32_t(lastInstant - (mo.knockAt - 20)) < 0) knock(mo.knockAt); }
       if (mo.joltPending) {
@@ -742,11 +756,11 @@ static void heardFromHost() {
   if (antennaDark(lastHost)) { relinking = true; relinkAt = lastHost; }   // its ball lights again, with a ring
   hostSeen = true; offline = false;
   if (was) say("resync");           // the bridge resends mood, colour and corner extras
-  if (back && A.ok && !demo && !asleep(lastHost)) playEvent("hello");
+  if (back && A.ok && !demo && !asleep(lastHost)) { if (clockOn()) helloOwed = true; else playEvent("hello"); }
 }
 static void runOffline(uint32_t now) {
   if (!offline && !hostAlive(now)) {           // lost the bridge: forget what it last told us, and go into the rain
-    offline = true; offlineSince = now; relinking = false;
+    offline = true; offlineSince = now; relinking = false; helloOwed = false;
     ovWorking = ovWaiting = ovUnseen = 0;
     goalR = 255; goalG = 122; goalB = 69;      // back to Tangerine (a usage or meeting colour would be stale)
     if (!demo && !asleep(now)) playEvent("glyph_dissolve", eventIndex("glyph_form"));
@@ -852,6 +866,15 @@ static void clockQueue(int e) {
   pendingEvent = e; pendingThen = -1; follow = -1;
   if (target != A.from[e]) setTarget(A.from[e]); else if (A.kind[curSeq] == LOOP) settle(curMood);
 }
+// Sage back from the clock: the hello owed to the bridge's return, then the act that took a screen saver away
+static void clockGone() {
+  clockState = CLOCK_OFF;
+  bool hello = helloOwed && !offline && !asleep(millis());
+  int act = actOwed.length() ? eventIndex(actOwed) : -1;
+  if (hello) playEvent("hello", act);
+  else if (actOwed.length()) playEvent(actOwed);
+  helloOwed = false; actOwed = "";
+}
 // Each pass of the loop: on to the next phase when the one under way is over. The end of the dissolve is caught where
 // the loop ends a sequence (clockLeft).
 static void clockStep(uint32_t now) {
@@ -879,14 +902,14 @@ static void clockStep(uint32_t now) {
       if (tp < CLOCK_UNFORM_TICKS) break;
       if (clockWant) { clockForm(now, false, 0); break; }
       int e = eventIndex("glyph_form"), back = target;
-      if (e < 0) { clockState = CLOCK_OFF; break; }                 // none drawn: Sage is back at once
+      if (e < 0) { clockGone(); break; }                             // none drawn: Sage is back at once
       clockSeq = e; clockState = CLOCK_RETURNING;
       clockQueue(e);
       if (back != A.from[e]) moodAfter = back;                       // then on to the mood it is in
       break;
     }
     case CLOCK_RETURNING:                                            // the rain holds until Sage's form starts
-      if (curSeq == clockSeq || pendingEvent != clockSeq) clockState = CLOCK_OFF;
+      if (curSeq == clockSeq || pendingEvent != clockSeq) clockGone();
       break;
   }
 }
@@ -1054,8 +1077,8 @@ static void handleLine(String ln, bool fromNet = false) {
   }
   if (cmd == 'e') {
     demo = false;
-    if (clockOn()) {                               // an act brings Sage back from a clock that came on by itself
-      if (!arg.startsWith("fidget")) stirred(millis());
+    if (clockOn()) {                               // an act brings Sage back from a clock that came on by itself, and plays then
+      if (!clockByHand && !arg.startsWith("fidget")) { stirred(millis()); actOwed = arg; say("ok after the clock"); return; }
       say("err the clock is showing"); return;
     }
     if (!playEvent(arg)) { say("err unknown event"); return; }
@@ -1068,11 +1091,16 @@ static void handleLine(String ln, bool fromNet = false) {
       for (unsigned i = 0; i < v.length(); i++) ok = ok && isDigit(v[i]);
       if (!ok || v.toInt() > 240) { say("err use: C idle <minutes, 0 to 240, 0 for never>"); return; }
       clockIdleMin = v.toInt(); clockSave();
+      if (!clockIdleMin) stirred(millis());       // never: a screen saver showing goes too
     }
     else if (arg == "a" || arg == "b" || arg == "c") { clockLook = arg[0] - 'a'; clockSave(); }
     else if (arg.length() && arg != "on" && arg != "off" && arg != "1" && arg != "0") { say("err use: C [on|off|a|b|c|idle <minutes>]"); return; }
     else if (!clockReady()) { say("err the art has none of the rain's glyphs: no clock"); return; }
-    else { clockWant = arg.length() ? arg == "on" || arg == "1" : !clockWant; clockByHand = true; idleSince = millis(); idleFidgets = 0; }
+    else {
+      bool was = clockWant;
+      clockWant = arg.length() ? arg == "on" || arg == "1" : !clockWant; clockByHand = true; idleSince = millis(); idleFidgets = 0;
+      if (clockWant && !was && !clockOn()) cutAct();
+    }
     return clockReply();
   }
   if (cmd == 'o') {
@@ -1093,7 +1121,11 @@ static void handleLine(String ln, bool fromNet = false) {
     say("ok colour %06lX", c);
     return;
   }
-  if (cmd == 'X') { tapPending = true; return; }     // pretend the glass was tapped (for testing)
+  if (cmd == 'X') {                                // as if the glass were tapped (for testing)
+    int n = arg.toInt();
+    if (n == 2 || n == 3) knocksGiven(n); else tapPending = true;
+    return;
+  }
   if (cmd == 'D') { frameLog = arg.toInt() != 0; say("ok framelog=%d", frameLog ? 1 : 0); return; }
   if (cmd == 'M') { turnLog = arg.toInt() != 0; say("ok turnlog=%d", turnLog ? 1 : 0); return; }
   if (cmd == '?') return reply();
@@ -1391,20 +1423,23 @@ void loop() {
       say("tap");                                  // the bridge decides what a tap means, and its mind what plays
       if (offline) { wokenAt = millis(); playEvent("tap"); }  // on its own, it answers itself, and is awake a while
     }
+    bool saver = clockWant && !clockByHand;
     stirred(millis());                             // a clock that came on by itself goes, and the tap is spent on that
-  }
-  if (triplePending) {
-    triplePending = false;
-    say("taps 3");
-    if (!clockOn() && !clockWant && clockReady()) {  // three taps while Sage shows: the clock, by hand
-      if (A.kind[curSeq] == EVENT) { pendingEvent = pendingThen = follow = -1; settle(A.to[curSeq]); }   // the tap's answer cut short
-      clockWant = true; clockByHand = true; idleSince = millis(); idleFidgets = 0; say("clock on");
-    }
+    if (saver) knocksOver();                       // and it never counts toward three
   }
   if (doublePending) {
     doublePending = false;
     if (clockWant) {                               // a double tap takes the clock away, however it came on
       clockWant = false; idleSince = millis(); idleFidgets = 0; say("clock off");
+      knocksOver();                                // and those knocks never count toward three
+    }
+  }
+  if (triplePending) {
+    triplePending = false;
+    say("taps 3");
+    if (!clockOn() && !clockWant && clockReady()) {  // three taps while Sage shows: the clock, by hand
+      cutAct();                                    // the tap's answer cut short
+      clockWant = true; clockByHand = true; idleSince = millis(); idleFidgets = 0; say("clock on");
     }
   }
   if (joltPending) {
@@ -1422,7 +1457,11 @@ void loop() {
     twistPending = false;
     say("twist %.0f", (float)twistDeg);            // twisted a quarter out and back and let go: the clock's knob
     idleSince = millis(); idleFidgets = 0;
-    if (clockReady()) { clockWant = !clockWant; clockByHand = true; say(clockWant ? "clock on" : "clock off"); }
+    if (clockReady()) {
+      clockWant = !clockWant; clockByHand = true;
+      if (clockWant && !clockOn()) cutAct();       // an act playing cut short, as three taps do
+      say(clockWant ? "clock on" : "clock off");
+    }
   }
   if (shakePending) {
     shakePending = false;

@@ -106,9 +106,10 @@ row('three taps', m => tapAt(m, 250, 250), 400, {
   'the demo': { said: ['tap', 'taps 3', 'clock on'], then: clockIs('leaving', 'forming') },
   'offline': { said: ['tap', 'taps 3', 'clock on'], then: all(clockIs('leaving'), playing(/^glyph_dissolve$/)) },
   'offline, asleep at night': { said: ['tap', 'taps 3', 'clock on'], then: clockIs('leaving') },
-  'the clock by hand': { said: ['clock off', 'taps 3'], then: clockIs('unforming') },
-  'the clock by itself': { said: ['clock off', 'taps 3'], then: clockIs('unforming') },
-  'the clock coming': { said: ['clock off', 'taps 3'], then: m => assert.equal(st(m).clockFace.on, false) },
+  // the knocks that took the clock away start the run over: the third is a first, and adds nothing
+  'the clock by hand': { said: ['clock off'], then: clockIs('unforming') },
+  'the clock by itself': { said: ['clock off'], then: clockIs('unforming') },
+  'the clock coming': { said: ['clock off'], then: m => assert.equal(st(m).clockFace.on, false) },
   'the clock going': { said: ['taps 3'], then: m => assert.equal(st(m).clockFace.on, false) },
 });
 // a hard knock that rattles the cube (the demo's Knock): a tap, as a click is, never a move
@@ -163,7 +164,7 @@ shakeRow('a long shake', 'shake 3.0', 'glyph_dissolve', 'shake-long', 4200, true
 shakeRow('a spin', /^spun (0\.9|1\.0)$/, 'tap_dizzy', 'spin', 5000, false);     // 0.9 or 1.0 by what the filter learned before
 row('a twist', gesture('twist'), 3000, {
   ...each([...SAGE_ONLINE, ...OFFLINE], { said: ['twist 89', 'clock on'], then: m => assert.equal(st(m).clockFace.on, true) }),
-  'an act playing': { said: ['twist 89', 'clock on'], then: all(playing(/^holo_tests$/), clockIs('leaving')) },   // waits for the act, unlike three taps
+  'an act playing': { said: ['twist 89', 'clock on'], then: all(playing(/^glyph_dissolve$/), clockIs('leaving')) },   // the act cut short, as three taps do
   'the clock by hand': { said: ['twist 89', 'clock off'], then: clockIs('unforming') },
   'the clock by itself': { said: ['twist 89', 'clock off'], then: clockIs('unforming') },
   'the clock coming': { said: ['twist 89', 'clock off'] },
@@ -190,10 +191,11 @@ row('e <act>', m => m.cmd('e tap_hello'), 600, {
   ...each(SAGE_ONLINE, { said: [/^ok mode=direct /] }),
   ...each(OFFLINE, { said: [RESYNC, /^ok mode=direct /] }),
   ...each(['the clock by hand', 'the clock coming', 'the clock going'], { said: ['err the clock is showing'] }),
-  'the clock by itself': { said: ['clock off', 'err the clock is showing'], then: clockIs('unforming') },
+  'the clock by itself': { said: ['clock off', 'ok after the clock'], then: clockIs('unforming') },   // played once Sage is back
 });
 row('C', m => m.cmd('C'), 600, {
   ...each(SAGE_ONLINE, { said: [/^ok clock=on look=c idle=3 time=\d\d:\d\d$/], then: clockIs('leaving', 'forming') }),
+  'an act playing': { said: [/^ok clock=on /], then: all(clockIs('leaving'), playing(/^glyph_dissolve$/)) },   // the act cut short
   'offline': { said: [RESYNC, 'ok clock=on look=c idle=3 time=--:--'], then: clockIs('leaving') },
   'offline, asleep at night': { said: [RESYNC, /^ok clock=on look=c idle=3 time=01:59$/], then: clockIs('leaving') },
   'the clock by hand': { said: [/^ok clock=off /], then: clockIs('unforming') },
@@ -276,12 +278,22 @@ describe('commands that change nothing shown', () => {
   same('M 1', /^ok turnlog=1$/);
   same('W', /^ok wifi=off$/);
   same('Z', /^err unknown command$/);
-  test('C idle 0 / the clock by itself: the clock already showing stays', () => {
+  test('C idle 0 / the clock by itself: the clock showing goes too', () => {
     const m = make();
     STATES['the clock by itself'](m); m.said.length = 0;
-    m.cmd('C idle 0'); m.run(3000);
-    assert.equal(m.said.length, 1); assert.match(m.said[0], /^ok clock=idle look=c idle=0 time=12:0\d$/);
-    assert.equal(clockState(m), 'showing');
+    m.cmd('C idle 0'); m.run(500);
+    assert.equal(m.said.length, 2); assert.equal(m.said[0], 'clock off'); assert.match(m.said[1], /^ok clock=off look=c idle=0 time=12:0\d$/);
+    assert.equal(clockState(m), 'unforming');
+  });
+  test('X 2, X 3 / idle and the clock by hand: two and three taps given by a command', () => {
+    let m = make();
+    STATES.idle(m); m.said.length = 0;
+    m.cmd('X 3'); m.run(200);
+    assert.deepEqual(m.said, ['tap', 'taps 3', 'clock on']);
+    m = make();
+    STATES['the clock by hand'](m); m.said.length = 0;
+    m.cmd('X 2'); m.run(200);
+    assert.deepEqual(m.said, ['clock off']);
   });
   test('X / idle: a tap given by a command, past the run of knocks', () => {
     const m = make();

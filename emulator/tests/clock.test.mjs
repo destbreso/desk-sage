@@ -523,13 +523,45 @@ describe('three taps', () => {
     assert.equal(m.state(), 'off');
   });
 
-  test('three taps while the clock shows: the second takes it away, the third adds nothing', () => {
+  test('three taps while the clock shows: the second takes it away, the third starts a run of its own', () => {
     const m = make();
     m.cmd('h 52020'); m.cmd('C'); m.run(9000); m.said.length = 0;
     knocks(m, 300);
-    assert.deepEqual(m.said, ['clock off', 'taps 3']);
+    assert.deepEqual(m.said, ['clock off']);
     const back = trace(m, 9000);
     assert.deepEqual(states(back), ['unforming', 'returning', 'off']);
+  });
+});
+
+describe('what the clock owes Sage, and the knocks that took it away', () => {
+  test('a soft knock 360 ms after a double tap took the clock away is no third tap', () => {
+    const m = make();
+    m.cmd('h 52020'); m.cmd('C'); m.run(9000); m.said.length = 0;
+    m.b.sample(1.0); m.run(250); m.b.sample(1.0); m.run(360); m.b.sample(0.4); m.run(2000);
+    assert.deepEqual(m.said, ['clock off']);
+  });
+  test('the bridge back while a clock shows: Sage says hello when it comes back from the clock', () => {
+    const m = make(SAGE, { draw: false });
+    m.cmd('h 43200'); m.cmd('C'); m.run(62000, 20);
+    assert.equal(m.b.state().offline, true);
+    m.said.length = 0;
+    m.cmd('h 43262'); m.run(2000, 20);
+    assert.deepEqual(m.said, ['resync']);
+    assert.equal(m.state(), 'showing', 'no hello while the clock shows');
+    m.cmd('C');
+    const back = trace(m, 12000);
+    assert.ok(back.indexOf('off hello') > back.indexOf('off glyph_form'), back.join(' > '));
+  });
+  test('an act that takes a screen saver away plays once Sage is back', () => {
+    const m = make(SAGE, { draw: false });
+    m.cmd('C idle 1');
+    for (let t = 0; t < 80; t++) { if (t % 15 === 0) m.cmd('h 43200'); if (t === 1 || t === 5) m.cmd('e fidget'); m.run(1000, 20); }
+    assert.equal(m.state(), 'showing');
+    m.said.length = 0;
+    m.cmd('e tap_hello');
+    assert.deepEqual(m.said, ['clock off', 'ok after the clock']);
+    const back = trace(m, 12000);
+    assert.ok(back.indexOf('off tap_hello') > back.indexOf('off glyph_form'), back.join(' > '));
   });
 });
 

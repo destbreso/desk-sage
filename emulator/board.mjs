@@ -95,6 +95,7 @@ export class Board {
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
     this.clockIdleMin = 3; this.idleSince = 0; this.idleFidgets = 0;     // the idle clock: its wait, since when, the fidgets in it
+    this.helloOwed = false; this.actOwed = '';                 // owed to Sage when it is back from the clock
     this.clockRainAt = 0; this.clockRain0 = 0; this.clockPhase = 0;
     this.face = clockface.newFace(); this.clockOut = new Uint8Array(clockface.FRAME_BYTES); this.clockShown = null;
     // the time changing (sheet 27): the change under way, the time last shown and the one it comes from
@@ -450,11 +451,11 @@ export class Board {
     if (this.antennaDark(this.lastHost)) { this.relinking = true; this.relinkAt = this.lastHost; }   // its ball lights again, with a ring
     this.hostSeen = true; this.offline = false;
     if (was) this.say('resync');                               // the bridge resends mood, colour and corner extras
-    if (back && this.A.ok && !this.demo && !this.asleep(this.lastHost)) this.playEvent('hello');
+    if (back && this.A.ok && !this.demo && !this.asleep(this.lastHost)) { if (this.clockOn()) this.helloOwed = true; else this.playEvent('hello'); }
   }
   runOffline(now) {
     if (!this.offline && !this.hostAlive(now)) {                 // lost the bridge: forget what it last told us, and go into the rain
-      this.offline = true; this.offlineSince = now; this.relinking = false;
+      this.offline = true; this.offlineSince = now; this.relinking = false; this.helloOwed = false;
       this.ovWorking = this.ovWaiting = this.ovUnseen = 0;
       this.goalR = 255; this.goalG = 122; this.goalB = 69;
       if (!this.demo && !this.asleep(now)) this.playEvent('glyph_dissolve', this.eventIndex('glyph_form'));
@@ -531,6 +532,16 @@ export class Board {
     this.pendingEvent = e; this.pendingThen = -1; this.follow = -1;
     if (this.target !== A.from[e]) this.setTarget(A.from[e]); else if (A.kind[this.curSeq] === LOOP) this.settle(this.curMood);
   }
+  // clockGone(): Sage back from the clock: the hello owed to the bridge's return, then the act that took a screen saver away
+  clockGone() {
+    this.clockState = CLOCK_OFF;
+    const hello = this.helloOwed && !this.offline && !this.asleep(this.millis()), act = this.actOwed ? this.eventIndex(this.actOwed) : -1;
+    if (hello) this.playEvent('hello', act);
+    else if (this.actOwed) this.playEvent(this.actOwed);
+    this.helloOwed = false; this.actOwed = '';
+  }
+  // cutAct(): the act playing cut short, for the clock to come at once (three taps, a twist or C putting it on)
+  cutAct() { const A = this.A; if (A.kind[this.curSeq] === EVENT) { this.pendingEvent = this.pendingThen = this.follow = -1; this.settle(A.to[this.curSeq]); } }
   clockStep(now) {
     const tp = this.clockState >= CLOCK_FORMING ? this.clockTick(now) - this.clockPhase : 0;
     switch (this.clockState) {
@@ -556,14 +567,14 @@ export class Board {
         if (tp < CLOCK_UNFORM_TICKS) break;
         if (this.clockWant) { this.clockForm(now, false, 0); break; }
         const e = this.eventIndex('glyph_form'), back = this.target;
-        if (e < 0) { this.clockState = CLOCK_OFF; break; }       // none drawn: Sage is back at once
+        if (e < 0) { this.clockGone(); break; }                 // none drawn: Sage is back at once
         this.clockSeq = e; this.clockState = CLOCK_RETURNING;
         this.clockQueue(e);
         if (back !== this.A.from[e]) this.moodAfter = back;      // then on to the mood it is in
         break;
       }
       case CLOCK_RETURNING:                                    // the rain holds until Sage's form starts
-        if (this.curSeq === this.clockSeq || this.pendingEvent !== this.clockSeq) this.clockState = CLOCK_OFF;
+        if (this.curSeq === this.clockSeq || this.pendingEvent !== this.clockSeq) this.clockGone();
         break;
     }
   }
@@ -681,8 +692,8 @@ export class Board {
     }
     if (cmd === 'e') {
       this.demo = false;
-      if (this.clockOn()) {                                    // an act brings Sage back from a clock that came on by itself
-        if (!arg.startsWith('fidget')) this.stirred(this.millis());
+      if (this.clockOn()) {                                    // an act brings Sage back from a clock that came on by itself, and plays then
+        if (!this.clockByHand && !arg.startsWith('fidget')) { this.stirred(this.millis()); this.actOwed = arg; this.say('ok after the clock'); return; }
         this.say('err the clock is showing'); return;
       }
       if (!this.playEvent(arg)) { this.say('err unknown event'); return; }
@@ -693,11 +704,16 @@ export class Board {
         const v = arg.substring(4).trim();
         if (!/^\d{1,3}$/.test(v) || toInt(v) > 240) { this.say('err use: C idle <minutes, 0 to 240, 0 for never>'); return; }
         this.clockIdleMin = toInt(v);
+        if (!this.clockIdleMin) this.stirred(this.millis());    // never: a screen saver showing goes too
       }
       else if (arg === 'a' || arg === 'b' || arg === 'c') this.clockLook = 'abc'.indexOf(arg);
       else if (arg.length && !['on', 'off', '1', '0'].includes(arg)) { this.say('err use: C [on|off|a|b|c|idle <minutes>]'); return; }
       else if (!this.clockReady()) { this.say("err the art has none of the rain's glyphs: no clock"); return; }
-      else { this.clockWant = arg.length ? arg === 'on' || arg === '1' : !this.clockWant; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0; }
+      else {
+        const was = this.clockWant;
+        this.clockWant = arg.length ? arg === 'on' || arg === '1' : !this.clockWant; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0;
+        if (this.clockWant && !was && !this.clockOn()) this.cutAct();
+      }
       return this.clockReply();
     }
     if (cmd === 'o') {
@@ -727,7 +743,11 @@ export class Board {
       this.say(`ok colour ${c.toString(16).toUpperCase().padStart(6, '0')}`);
       return;
     }
-    if (cmd === 'X') { this.tapPending = true; return; }       // pretend the glass was tapped
+    if (cmd === 'X') {                                         // as if the glass were tapped: one tap given straight, or a run of 2 or 3 knocks
+      const n = toInt(arg), now = this.millis();
+      if (n === 2 || n === 3) for (let i = 0; i < n; i++) this.knock(now + i * KNOCK_MIN_MS); else this.tapPending = true;
+      return;
+    }
     if (cmd === 'M') { this.turnLog = toInt(arg) !== 0; this.say(`ok turnlog=${this.turnLog ? 1 : 0}`); return; }
     if (cmd === '?') return this.reply();
     this.say('err unknown command');
@@ -816,20 +836,23 @@ export class Board {
         this.say('tap');                                       // the bridge decides what a tap means, and its mind what plays
         if (this.offline) { this.wokenAt = this.millis(); this.playEvent('tap'); }  // on its own, it answers itself, and is awake a while
       }
+      const saver = this.clockWant && !this.clockByHand;
       this.stirred(this.millis());                             // a clock that came on by itself goes, and the tap is spent on that
-    }
-    if (this.triplePending) {
-      this.triplePending = false;
-      this.say('taps 3');
-      if (!this.clockOn() && !this.clockWant && this.clockReady()) {   // three taps while Sage shows: the clock, by hand
-        if (A.kind[this.curSeq] === EVENT) { this.pendingEvent = this.pendingThen = this.follow = -1; this.settle(A.to[this.curSeq]); }   // the tap's answer cut short
-        this.clockWant = true; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock on');
-      }
+      if (saver) { this.knocks = 0; this.lastKnock = 0; }      // and it never counts toward three
     }
     if (this.doublePending) {
       this.doublePending = false;
       if (this.clockWant) {                                    // a double tap takes the clock away, however it came on
         this.clockWant = false; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock off');
+        this.knocks = 0; this.lastKnock = 0;                   // and those knocks never count toward three
+      }
+    }
+    if (this.triplePending) {
+      this.triplePending = false;
+      this.say('taps 3');
+      if (!this.clockOn() && !this.clockWant && this.clockReady()) {   // three taps while Sage shows: the clock, by hand
+        this.cutAct();                                         // the tap's answer cut short
+        this.clockWant = true; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock on');
       }
     }
     if (this.joltPending) {
@@ -846,7 +869,11 @@ export class Board {
       this.twistPending = false;
       this.say(`twist ${this.twistDeg.toFixed(0)}`);           // twisted a quarter out and back and let go: the clock's knob
       this.idleSince = this.millis(); this.idleFidgets = 0;
-      if (this.clockReady()) { this.clockWant = !this.clockWant; this.clockByHand = true; this.say(this.clockWant ? 'clock on' : 'clock off'); }
+      if (this.clockReady()) {
+        this.clockWant = !this.clockWant; this.clockByHand = true;
+        if (this.clockWant && !this.clockOn()) this.cutAct();  // an act playing cut short, as three taps do
+        this.say(this.clockWant ? 'clock on' : 'clock off');
+      }
     }
     if (this.shakePending) {
       this.shakePending = false;
