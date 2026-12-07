@@ -165,6 +165,7 @@ RUNNING_AT_MOST = 30 * 60               # a call never answered (interrupted) st
 EDITOR_KINDS = {"save", "build_start", "test_start", "task_start", "build", "test", "task", "command",
                 "debug_start", "debug_end", "commit", "push", "problems"}
 EDITOR_LONGEST = 512                    # bytes: a message is a few dozen
+BODY_LONGEST = 256 * 1024               # bytes any request may carry (an app watcher snapshot is a few KB); refused unread above
 # Sage's mind (mind/, a Node process; see class Mind): it chooses the acts, the bridge keeps the moods. The contract
 # between the two is mind/README.md: its protocol, and the signals the bridge sends (these, and no others).
 MIND_SCRIPT = os.path.join(ROOT, "mind", "sage-mind.mjs")
@@ -2165,18 +2166,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- the emulator's page, its event stream and its answers (only when the bridge drives the emulator) ----
     def _emulator(self):
-        """The Emulator, None when there is none (the request then goes on as before), or False when this
-        request was refused: only the page the bridge serves may use it, never another site's page."""
-        hub = getattr(getattr(buddy, "dev", None), "emulator", None)
-        if not hub:
-            return None
-        port = self.server.server_address[1]
-        here = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        origin = self.headers.get("Origin")
-        if self.headers.get("Host") not in here or (origin and origin.split("://", 1)[-1] not in here):
-            self._reply(403, b"the emulator answers only its own page")
-            return False
-        return hub
+        """The Emulator, None when there is none (the request then goes on as before). Every request has passed _local()
+        first, so only the page the bridge serves can use it, never another site's page."""
+        return getattr(getattr(buddy, "dev", None), "emulator", None) or None
 
     def _event(self, kind, data, retry=None):
         msg = (f"retry: {retry}\n" if retry else "") + ("" if kind == "line" else f"event: {kind}\n") + f"data: {data}\n\n"
@@ -2279,18 +2271,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _local(self):
         """Only this machine's own callers reach the bridge: a request to 127.0.0.1 or localhost on its port (so a
         rebound DNS name cannot), and from no web page but the bridge's own (a hook's curl sends no Origin; another
-        site's page always does, so it cannot post hooks or commands in the background)."""
+        site's page always does on a POST, so it cannot post hooks or commands in the background). A browser also marks
+        what another site's page asks for, an image or a script included, with Sec-Fetch-Site: those are refused too.
+        Checked before the body is read, so a refused request never has it read."""
         port = self.server.server_address[1]
         here = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
-        if self.headers.get("Host") in here and not (origin and origin.split("://", 1)[-1] not in here):
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if self.headers.get("Host") in here and not (origin and origin.split("://", 1)[-1] not in here) and site not in ("cross-site", "same-site"):
             return True
+        self.close_connection = True
         self._reply(403, b"the bridge answers only this machine's own callers")
         return False
 
+    def _body(self):
+        """The request's body, at most BODY_LONGEST bytes; None, answered, when it says a length it cannot have."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= BODY_LONGEST:
+            self.close_connection = True                        # left unread: never parsed as another request
+            self._reply(413 if n > BODY_LONGEST else 400, b"a body of at most 256 KB, with its Content-Length")
+            return None
+        return self.rfile.read(n)
+
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
         if not self._local():
+            return
+        body = self._body()
+        if body is None:
             return
         if self.path.startswith("/emulator/") and self._emulator_post(body):
             return

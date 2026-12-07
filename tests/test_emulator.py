@@ -282,6 +282,45 @@ class TheServer(unittest.TestCase):
         self.assertEqual(self.request("GET", "/status", headers={"Host": "rebound.example:%d" % self.port})[0], 403)
         self.assertEqual(self.request("GET", "/status", headers={"Origin": "http://localhost:%d" % self.port})[0], 200)
 
+    def raw(self, head, timeout=3):
+        """A request written by hand (headers only: a body it claims is never sent), and the status of the answer."""
+        import socket
+        with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as c:
+            c.sendall(head.replace("\n", "\r\n").encode() + b"\r\n")
+            answer = c.makefile("rb").readline().decode()
+        return int(answer.split()[1])
+
+    def test_what_another_site_s_page_includes_is_refused(self):
+        b = bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False)
+        bridge.buddy = b
+        for site in ("cross-site", "same-site", "Cross-Site"):
+            self.assertEqual(self.request("GET", "/status", headers={"Sec-Fetch-Site": site})[0], 403, site)
+            self.assertEqual(self.request("POST", "/cmd", b"s working", {"Sec-Fetch-Site": site})[0], 403, site)
+        for site in ("same-origin", "none"):                    # the bridge's own page, and a URL typed in
+            self.assertEqual(self.request("GET", "/status", headers={"Sec-Fetch-Site": site})[0], 200, site)
+
+    def test_an_image_tag_on_another_site_cannot_take_the_emulator_s_place(self):
+        status, _, _ = self.request("GET", "/emulator/events", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "image"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.hub.pages, 0, "no page attached")
+
+    def test_a_refused_request_is_answered_without_its_body_being_read(self):
+        b = bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False)
+        bridge.buddy = b
+        # a gigabyte claimed and never sent: the old bridge read it first, and waited
+        self.assertEqual(self.raw("POST /hook HTTP/1.1\nHost: rebound.example\nContent-Length: 1000000000\n"), 403)
+        self.assertEqual(self.raw(f"POST /hook HTTP/1.1\nHost: 127.0.0.1:{self.port}\nOrigin: https://evil.example\nContent-Length: 1000000000\n"), 403)
+
+    def test_a_body_has_a_cap(self):
+        b = bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False)
+        bridge.buddy = b
+        self.assertEqual(self.raw(f"POST /hook HTTP/1.1\nHost: 127.0.0.1:{self.port}\nContent-Length: {bridge.BODY_LONGEST + 1}\n"), 413)
+        for bad in ("-1", "lots"):
+            self.assertEqual(self.raw(f"POST /hook HTTP/1.1\nHost: 127.0.0.1:{self.port}\nContent-Length: {bad}\n"), 400, bad)
+        hook = json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "x" * 200_000}).encode()
+        self.assertEqual(self.request("POST", "/hook", hook, {"Content-Type": "application/json"})[0], 204, "a long prompt is fine")
+        self.assertEqual(self.request("POST", "/editor", b'{"kind": "save", "pad": "' + b"x" * 600 + b'"}')[0], 400, "the stricter caps stay")
+
     def test_without_the_emulator_its_paths_are_not_there(self):
         b = bridge.Buddy(dev=FakeDevice(), focus=FakeFocus(), sounds=FakeSounds(), start=False)
         bridge.buddy = b
