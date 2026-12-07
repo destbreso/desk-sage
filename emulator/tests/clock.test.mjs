@@ -466,7 +466,7 @@ describe('the author\'s knocks on the desk, as the board logged them (all tilt 0
     assert.ok(Math.abs(pg - g) <= 0.1 * g && Math.abs(pms - over) <= 6, `${line}, logged g=${g} ms=${over}`);
   };
 
-  test('one knock (1.33 g, 30 ms) is a tap, about 130 ms after it', () => {
+  test('one knock (1.33 g, 30 ms) is a tap at once', () => {
     const m = make();
     m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0; m.at.length = 0;
     const t0 = m.clock.t + 20;
@@ -474,7 +474,7 @@ describe('the author\'s knocks on the desk, as the board logged them (all tilt 0
     assert.deepEqual(motionTold(m), ['tap']);
     like(jolts(m)[0], 1.33, 30);
     const late = m.at[m.said.indexOf('tap')] - t0;
-    assert.ok(late >= 100 && late <= 160, `told ${late} ms after the knock`);
+    assert.ok(late >= 0 && late <= 8, `told ${late} ms after the knock`);
   });
 
   test('three (1.33 g 30 ms, 1.61 g 29 ms, 2.67 g 31 ms) about 350 ms apart put the clock on', () => {
@@ -496,7 +496,7 @@ describe('the author\'s knocks on the desk, as the board logged them (all tilt 0
   });
 });
 
-describe('a cube in a hand never makes a tap (the author held it by its base and tipped it: six jolts were taps, three the clock)', () => {
+describe('a cube moved in a hand makes no tap (the author held it by its base and tipped it: six jolts were taps, three the clock)', () => {
   // knocks as a hand jolts the cube: the author's own on the desk, and the ones the board took for taps in his hand
   const JOSTLES = [[1.33, 30], [0.45, 51], [0.28, 17], [1.61, 29], [0.30, 95], [2.67, 31], [1.46, 75], [0.76, 36]];
   const tip = (m, to, ms) => {                              // tip it toward you (positive) or away, by `to` degrees from now, slowly
@@ -548,6 +548,19 @@ describe('a cube in a hand never makes a tap (the author held it by its base and
     const seen = jolts(m);
     assert.ok(seen.length >= at.length + 2, seen.join(' | '));
     assert.ok(!seen.some(l => / as=tap$/.test(l)), seen.join(' | '));
+  });
+
+  test('the risk taken for taps at once: held perfectly still 400 ms and knocked sharply, it is a tap, though the hand stirs after it', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1'); m.run(1000); m.said.length = 0; m.at.length = 0;
+    const t0 = m.clock.t + 20, knock = knockShape(1.33, 30);
+    // the hand turns it gently (20 degrees a second) for 120 ms once the knock is over
+    m.b.feel = ms => { const r = [...m.hand.reading(ms)]; r[0] += knock(ms - t0); if (ms - t0 >= 40 && ms - t0 < 160) r[3] += 20; return r; };
+    m.run(1000);
+    assert.deepEqual(motionTold(m), ['tap']);
+    assert.ok(m.at[m.said.indexOf('tap')] - t0 <= 8, 'at once');
+    const [, ring] = jolts(m)[0].match(/ ring=(\d+) as=tap$/) || [];
+    assert.ok(ring >= 50, jolts(m)[0]);
   });
 
   test('set down and left alone, the cube takes knocks again once it stands still', () => {

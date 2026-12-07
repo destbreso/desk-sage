@@ -11,7 +11,7 @@ export const TURN_PER_DPS = 0.15, TURN_MAX = 65;
 export const TWIST_DPS = 30, TWIST_MIN = 40, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40, TWIST_STILL_MS = 800;
 export const TURN_REPORT_MIN = 15;
 export const JOLT_QUIET_MS = 100, KNOCK_MS = 150, KNOCK_TILT = 4, KNOCK_TURN = 5;
-export const REST_MS = 400, RING_MS = 50, LEAD_MS = 10, REST_COS = f(0.9998477);
+export const REST_MS = 400, LEAD_MS = 10, REST_COS = f(0.9998477);
 export const POISE_DEG = 2, POISE_DPS = 40, POISE_PX = 3, POISE_TURN = 4, POISE_TURN_DPS = 60;
 export const JOLT_IGNORED = 0, JOLT_TAP = 1, JOLT_MOVE = 2, JOLT_HANDLED = 3;
 
@@ -29,7 +29,7 @@ export class Motion {
     this.turnShook = false; this.turnSpun = false; this.turnTwist = false;
     this.joltPending = false; this.joltPeak = 0; this.joltTilt = 0; this.joltTurn = 0; this.joltMs = 0; this.joltRest = 0; this.joltRing = 0; this.joltAs = 0;
     this.knockPending = false; this.knockAt = 0; this.tapG = f(0.15);
-    this.still = true;
+    this.still = true; this.struck = false;
     // private, as motion.h has them
     this.first = true;
     this.dx = 0; this.dy = 0; this.dz = 1; this.bx = 0; this.by = 0; this.bz = 0;
@@ -135,7 +135,7 @@ export class Motion {
         const dot = f(this.bux * this.dx + this.buy * this.dy + this.buz * this.dz), tilt = f(Math.acos(dot > 1 ? 1 : dot) * 57.29578);
         const lasted = this.brLast - this.brStart, ring = this.brStir - this.brLast;
         const as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || Math.abs(this.brTurn) > KNOCK_TURN ? JOLT_MOVE : this.brPeak < this.tapG ? JOLT_IGNORED
-          : this.brRest < REST_MS || ring > RING_MS ? JOLT_HANDLED : JOLT_TAP;
+          : this.brRest < REST_MS ? JOLT_HANDLED : JOLT_TAP;
         if (as === JOLT_TAP) { this.knockPending = true; this.knockAt = this.tapAt = this.brStart; this.restSince = this.brSince; }   // still at rest
         else { this.moveReal = true; this.restSince = ms; }
         this.stirRun = 0; this.rax = this.dx; this.ray = this.dy; this.raz = this.dz;
@@ -189,5 +189,6 @@ export class Motion {
       }
     }
     this.still = !this.brStart && (!this.restSince || ms - this.restSince >= REST_MS);
+    this.struck = !!this.brStart && ms - this.brStart <= LEAD_MS && this.brRest >= REST_MS;
   }
 }

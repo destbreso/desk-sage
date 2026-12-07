@@ -25,8 +25,8 @@
 // other than idle, an act other than a fidget, a tap (spent on that alone), a move, a shake, a spin, a twist or "C". A
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 // Three taps on the glass (each within 700 ms of the last) put the clock on by hand while Sage shows: Sage answers the
-// first as ever, and the third cuts that answer short for the dissolve (as a twist or "C" cuts an act short). A knock
-// is a tap only on a cube standing still (motion.h): never in a hand, however it is held, tipped or rocked. A double
+// first at once as ever, and the third cuts that answer short for the dissolve (as a twist or "C" cuts an act short). A
+// knock is a tap only on a cube that stood still 400 ms before it (motion.h), not in a hand tipped or rocked. A double
 // tap or a shake (short or long) takes either clock away, the same way back, and a shake does nothing else then; the
 // knocks that took it away never count toward three. What was owed while the clock showed comes when Sage is back: the
 // hello for the bridge's return, and an act that took a screen saver away.
@@ -48,7 +48,7 @@
 //   g                 motion: which way is up in the sensor's axes (a unit vector), the body's lean in degrees and
 //                     how far it has rolled in pixels, the acceleration beyond it
 //                     (the move, in g) and how fast it turns (degrees a second)
-//   T <g>             tap sensitivity: the weakest knock (its peak move, in g) that counts as a tap (default 0.15)
+//   T <g>             tap sensitivity: jolt (in g) that counts as a tap (default 0.15)
 //   D <0|1>           frame timing: with 1, each frame drawn is reported as "fd <act> <frame> <us>", the
 //                     microseconds its drawing took (inflating and drawing, not the push to the display)
 //   M <0|1>           turns and jolts, to read a hand by: with 1, every turn on the desk it followed that went out 15
@@ -56,8 +56,8 @@
 //                     all=<turned in all> ms=<how long> peak=<fastest, degrees a second> moved=<strongest move, g>
 //                     shook=<0|1> spun=<0|1> twist=<0|1>", and every jolt as it settles, "jolt g=<peak> ms=<over the
 //                     threshold> tilt=<up moved, degrees> turn=<degrees> rest=<ms it stood still before, at most 9999>
-//                     ring=<ms it stirred after> as=<tap|move|ignored|handled>" (motion.h; handled: a knock on a cube
-//                     not standing still)
+//                     ring=<ms it stirred after, told only> as=<tap|move|ignored|handled>" (motion.h; handled: a knock
+//                     on a cube that did not stand still before it)
 //   h <secs>          heartbeat from the bridge, with the local time of day (seconds since midnight);
 //                     no reply. Any command counts as hearing from the bridge.
 //   C [on|off|a|b|c]  the clock: alone it turns it on or off, as a twist does; on and off (or 1 and 0) say which;
@@ -612,7 +612,7 @@ static void backlight(uint32_t now) {
 
 // ---------- motion sensor (QMI8658 on I2C SDA 47 / SCL 48): tapping the glass ----------
 // Sampled about 1000 times a second on core 0 so short taps aren't missed while core 1 is drawing.
-// A tap is a knock motion.h finds once its ring has settled: short, the cube standing still before it and after.
+// A tap is a sharp jolt on a cube at rest before it: the acceleration jumps away from its slow-moving average.
 constexpr int IMU_SDA = 47, IMU_SCL = 48;
 constexpr uint32_t KNOCK_MIN_MS = 100, KNOCK_GAP_MS = 700;    // knocks in a run: each this long after the last
 static uint8_t imuAddr = 0;
@@ -695,12 +695,13 @@ static void knock(uint32_t t, bool given = false) {
 static void knocksOver() { if (imuAddr) knocksReset = true; else { knocks = 0; lastKnock = 0; } }
 static void knocksGiven(int n) { if (imuAddr) knocksAsked = n; else for (int i = 0; i < n; i++) knock(millis() + i * KNOCK_MIN_MS, true); }
 static void imuTask(void*) {
-  uint32_t peakAt = 0, lastT = micros();
+  float avg = 1.f; uint32_t peakAt = 0, lastT = micros(), lastInstant = 0;
   for (;;) {
     uint8_t b[12];
     if (imuRead(0x35, b, 12)) {
       float x = int16_t(b[0] | b[1] << 8) / 8192.f, y = int16_t(b[2] | b[3] << 8) / 8192.f, z = int16_t(b[4] | b[5] << 8) / 8192.f;
       float gx = int16_t(b[6] | b[7] << 8) / 32.f, gy = int16_t(b[8] | b[9] << 8) / 32.f, gz = int16_t(b[10] | b[11] << 8) / 32.f;
+      float mag = sqrtf(x * x + y * y + z * z), jolt = fabsf(mag - avg);
       uint32_t t = micros(); float dt = (t - lastT) * 1e-6f; lastT = t; if (dt > 0.05f) dt = 0.05f;
       mo.tapG = tapThreshold;
       mo.step(x, y, z, gx, gy, gz, dt, millis());
@@ -715,14 +716,16 @@ static void imuTask(void*) {
         turnOut = mo.turnOut; turnNet = mo.turnNet; turnAll = mo.turnAll; turnPeak = mo.turnPeak; turnMoved = mo.turnMoved; turnMs = mo.turnMs;
         turnFlags = (mo.turnShook ? 4 : 0) | (mo.turnSpun ? 2 : 0) | (mo.turnTwist ? 1 : 0); turnPending = true; mo.turnPending = false;
       }
+      avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
-      float jolt = sqrtf(mo.linX * mo.linX + mo.linY * mo.linY + mo.linZ * mo.linZ);   // the move, as a knock's peak is held to T
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
-      // A knock is a tap once motion.h has seen its ring settle (about 130 ms after it), from when it began. There
-      // is no tap at once on a jolt: a hand jolts a held cube as sharply, and only what follows tells them apart.
+      // The tap rule: a jolt over the threshold as it begins on a cube 400 ms at rest (motion.h's struck) is a knock at
+      // once; the author chose that over waiting to see the cube after it. A knock the rule missed (sideways, or soft
+      // for its jolt) still counts once motion.h has seen it settle, from when it began.
       if (knocksReset) { knocksReset = false; knocks = 0; lastKnock = 0; }   // the knocks that took the clock away
       if (knocksAsked) { int n = knocksAsked; knocksAsked = 0; for (int i = 0; i < n; i++) knock(now + i * KNOCK_MIN_MS, true); }
-      if (mo.knockPending) { mo.knockPending = false; knock(mo.knockAt); }
+      if (jolt > tapThreshold && mo.struck && (!lastInstant || now - lastInstant >= KNOCK_MIN_MS)) { lastInstant = now; knock(now); }   // struck lasts a few samples
+      if (mo.knockPending) { mo.knockPending = false; if (!lastInstant || int32_t(lastInstant - (mo.knockAt - 20)) < 0) knock(mo.knockAt); }
       if (mo.joltPending) {
         joltPeak = mo.joltPeak; joltMs = mo.joltMs; joltTilt = mo.joltTilt; joltTurn = mo.joltTurn; joltRest = mo.joltRest; joltRing = mo.joltRing;
         joltAs = mo.joltAs; joltPending = true; mo.joltPending = false;

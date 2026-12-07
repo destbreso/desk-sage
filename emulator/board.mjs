@@ -96,7 +96,7 @@ export class Board {
     this.doublePending = false; this.triplePending = false; this.lastKnock = 0; this.knocks = 0;   // the run of knocks
     this.runGiven = false; this.tripleGiven = false;          // a knock of the run came from "X": its triple never says yes
     this.askNow = ASK_NONE; this.askAt = 0; this.askWhy = '';  // the question of a new program
-    this.joltPending = false; this.joltReport = null;           // the jolts classified
+    this.avg = 1; this.lastInstant = 0; this.joltPending = false; this.joltReport = null;   // imuTask's jolt, and the jolts classified
     this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
@@ -399,18 +399,19 @@ export class Board {
     }
     if (!third && t - this.lastTap > TAP_GAP_MS) { this.lastTap = t; this.tapCount++; this.tapPending = true; }
   }
-  // sample(): a knock on the glass of this strength (g), given at once: a click on the page, and the tests' taps. The
-  // board has no such shortcut: it finds a knock in the samples once its ring has settled, about 130 ms after it, as
-  // feelTo does from the hand's; and like it, only on a cube standing still.
-  sample(jolt, now = this.millis()) {
+  // sample(): one jolt by the tap rule (over the threshold, on a cube standing still): a knock at once. A click on the
+  // page comes here with no motion, so the cube's stillness is as of the last sample (still); the hand's samples come
+  // through feelTo, where a jolt is judged as it begins (struck).
+  sample(jolt, now = this.millis(), standing = this.mo.still) {
     if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
-    if (jolt >= this.tapThreshold && this.mo.still) this.knock(now);
+    if (jolt > this.tapThreshold && standing && (!this.lastInstant || now - this.lastInstant >= KNOCK_MIN_MS)) { this.lastInstant = now; this.knock(now); }   // struck lasts a few samples
   }
   // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
   feelTo(now) {
     if (this.imuAt < 0 || now - this.imuAt > 2000) this.imuAt = Math.max(0, now - 2000);
     for (let t = this.imuAt + 1; t <= now; t++) {
       const r = this.feel ? this.feel(t) : AT_REST;
+      const mag = Math.sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), jolt = Math.abs(mag - this.avg);
       this.mo.tapG = this.tapThreshold;
       this.mo.step(r[0], r[1], r[2], r[3], r[4], r[5], 0.001, t);
       if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
@@ -427,10 +428,10 @@ export class Board {
         this.joltReport = { g: m.joltPeak, ms: m.joltMs, tilt: m.joltTilt, turn: m.joltTurn, rest: m.joltRest, ring: m.joltRing, as: ['ignored', 'tap', 'move', 'handled'][m.joltAs] };
         this.joltPending = true; m.joltPending = false;
       }
-      const jolt = Math.sqrt(this.mo.linX * this.mo.linX + this.mo.linY * this.mo.linY + this.mo.linZ * this.mo.linZ);   // the move, as T holds a knock's peak
-      if (jolt > this.peakJolt || t - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = t; }
-      // a knock once motion.h has seen its ring settle, from when it began
-      if (this.mo.knockPending) { this.mo.knockPending = false; this.knock(this.mo.knockAt); }
+      this.avg += (mag - this.avg) * 0.008;
+      this.sample(jolt, t, this.mo.struck);
+      // a knock the tap rule missed (sideways, or soft for its jolt) counts once settled, from its start
+      if (this.mo.knockPending) { this.mo.knockPending = false; if (!(this.lastInstant && this.lastInstant >= this.mo.knockAt - 20)) this.knock(this.mo.knockAt); }
     }
     this.imuAt = now;
   }

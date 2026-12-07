@@ -2,8 +2,8 @@
 // before and after it, is read as the board's sensor reads it, a sample a millisecond, and fed both to the firmware's
 // own motion.h built for the Mac (tools/motion_check.cpp) and to the emulator's emulator/motion.mjs. What each reports
 // (a shake, a move, a spin, a twist, every turn it followed, every jolt) must be the same, at the same millisecond, whether a
-// knock would find it standing still the same at every sample, and its body (up, lean, slide, pitch, turn) within
-// TOLERANCE of the board's all the way through.
+// knock would find it standing still and whether a jolt just began on it the same at every sample, and its body (up,
+// lean, slide, pitch, turn) within TOLERANCE of the board's all the way through.
 //
 //   node emulator/checks/motion_fidelity.mjs
 
@@ -56,8 +56,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const e = said(m); m.shakePending = m.spunPending = m.movedPending = m.twistPending = m.turnPending = m.joltPending = m.knockPending = false;
     const b = board[i].split(' '), bv = b.slice(1, 12).map(Number);
     if (e !== '-') emuSaid.push(`${ms} ${e}`);
-    if (b[13] !== '-') boardSaid.push(`${b[0]} ${b[13]}`);
-    if (+b[12] !== +m.still) stillDiffers++;
+    if (b[14] !== '-') boardSaid.push(`${b[0]} ${b[14]}`);
+    if (+b[12] !== +m.still || +b[13] !== +m.struck) stillDiffers++;
     worst.up = Math.max(worst.up, Math.abs(m.upX - bv[0]), Math.abs(m.upY - bv[1]), Math.abs(m.upZ - bv[2]));
     worst.lean = Math.max(worst.lean, Math.abs(m.lean - bv[3]));
     worst.slide = Math.max(worst.slide, Math.abs(m.slide - bv[5]));

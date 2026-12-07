@@ -29,14 +29,15 @@ constexpr float TURN_REPORT_MIN = 15;   // a turn that went out this far is repo
 // turned. On the board a knock on the Mac mini's aluminium rattled for 100 ms and more, and was taken for a move.
 constexpr uint32_t JOLT_QUIET_MS = 100, KNOCK_MS = 150;
 constexpr float KNOCK_TILT = 4, KNOCK_TURN = 5;
-// A knock is a tap only on a cube standing still. A hand holding the cube jolts it as briefly, leaving it as it stood
-// (held by its base and tipped slowly, the board took six jolts for taps and three of them for the clock), but a hand
-// is never still for long: so a knock counts only after REST_MS at rest (up within REST_TILT degrees of where it
-// settled, nothing over the stir level, its body not balancing; knocks since it settled forgiven, and what they did to
-// its body), and with nothing after it but its own ring, over within RING_MS. A knock's own rise, stirring the cube a
-// sample or two before it is over 0.1 g, is no stirring before it: LEAD_MS. The author's knocks on the desk were over
-// 0.1 g for 22 to 36 ms, their rings far shorter than RING_MS.
-constexpr uint32_t REST_MS = 400, RING_MS = 50, LEAD_MS = 10;
+// A knock is a tap only on a cube that stood still before it. A hand holding the cube jolts it as briefly, leaving it
+// as it stood (held by its base and tipped slowly, the board took six jolts for taps and three of them for the clock),
+// but a hand is seldom still for long: so a knock counts only after REST_MS at rest (up within REST_TILT degrees of
+// where it settled, nothing over the stir level, its body not balancing; knocks since it settled forgiven, and what
+// they did to its body). A knock's own rise, stirring the cube a sample or two before it is over 0.1 g, is no stirring
+// before it: LEAD_MS. It is decided the moment the knock lands (the author chose taps at once): a hand held perfectly
+// still for REST_MS and then knocked sharply counts. How long the cube stirs after the knock is measured and told, and
+// decides nothing.
+constexpr uint32_t REST_MS = 400, LEAD_MS = 10;
 constexpr float REST_COS = 0.9998477f;                       // cos(1 degree): REST_TILT
 // its body balancing, as main.cpp draws it: lean or pitch, how fast they swing, its roll, its turn and how fast
 constexpr float POISE_DEG = 2, POISE_DPS = 40, POISE_PX = 3, POISE_TURN = 4, POISE_TURN_DPS = 60;
@@ -83,14 +84,15 @@ struct Motion {
   bool turnShook = false, turnSpun = false, turnTwist = false;
   // every jolt, classified (main.cpp says it under "M 1"): its peak move (g), how long it was over the threshold, how
   // far up moved (degrees), how far it turned, how long the cube had stood still before it (ms, at most 9999) and how
-  // long it stirred after it (ms); and a knock, with when it began, for the taps. A knock-shaped jolt on a cube not
-  // standing still is "handled". A move made only of knocks is never told as moved. tapG: the weakest knock that is a
-  // tap (main.cpp keeps it with the tap threshold).
+  // long it stirred after it (ms, told only); and a knock, with when it began, for a tap the jolt rule missed. A
+  // knock-shaped jolt on a cube that did not stand still before it is "handled". A move made only of knocks is never
+  // told as moved. tapG: the weakest knock that is a tap (main.cpp keeps it with the tap threshold).
   bool joltPending = false; float joltPeak = 0, joltTilt = 0, joltTurn = 0; uint32_t joltMs = 0, joltRest = 0, joltRing = 0; uint8_t joltAs = 0;
   bool knockPending = false; uint32_t knockAt = 0;
   float tapG = 0.15f;
-  // whether a knock now would find the cube standing still (REST_MS at rest, as of this sample, and no jolt open)
-  bool still = true;
+  // whether a knock now would find the cube standing still (REST_MS at rest, as of this sample, and no jolt open), and
+  // whether the jolt under way began on a cube standing still at most LEAD_MS ago: a knock, if it is sharp enough
+  bool still = true, struck = false;
 
   // one sample: the accelerometer in g, the gyroscope in degrees a second, the time since the last sample in seconds
   // and the clock in milliseconds
@@ -175,7 +177,7 @@ struct Motion {
         float dot = bux * dx + buy * dy + buz * dz, tilt = acosf(dot > 1 ? 1 : dot) * 57.29578f;
         uint32_t lasted = brLast - brStart, ring = brStir - brLast;
         uint8_t as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || fabsf(brTurn) > KNOCK_TURN ? JOLT_MOVE : brPeak < tapG ? JOLT_IGNORED
-                     : brRest < REST_MS || ring > RING_MS ? JOLT_HANDLED : JOLT_TAP;
+                     : brRest < REST_MS ? JOLT_HANDLED : JOLT_TAP;
         if (as == JOLT_TAP) { knockPending = true; knockAt = tapAt = brStart; restSince = brSince; }   // still at rest
         else { moveReal = true; restSince = ms; }
         stirRun = 0; rax = dx; ray = dy; raz = dz;
@@ -229,6 +231,7 @@ struct Motion {
       }
     }
     still = !brStart && (!restSince || ms - restSince >= REST_MS);
+    struck = brStart && ms - brStart <= LEAD_MS && brRest >= REST_MS;
   }
 
  private:
