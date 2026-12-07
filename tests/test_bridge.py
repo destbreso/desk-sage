@@ -535,6 +535,37 @@ class DeviceLinks(unittest.TestCase):
             d._fail("socket://sage.local:4210", OSError("refused"))
         self.assertEqual(len(logs.output), 2)
 
+    def test_the_board_is_read_while_a_reaction_still_waits(self):
+        # a tap's reaction stuck (the mind slow to answer, a write that hangs, a stalled machine) must not hold up
+        # reading what the board says next: the triple tap's "clock on" is read at once, and acted on after the tap
+        hub, ready, handled, release, logged = bridge.Emulator(), threading.Event(), [], threading.Event(), {}
+        def on_line(text):
+            handled.append(text)
+            if text == "tap":
+                release.wait(5)
+        def info(msg, *a):
+            if msg == "board: %s":
+                logged.setdefault(a[0], time.monotonic())
+        def until(ok, secs=3):
+            end = time.monotonic() + secs
+            while not ok() and time.monotonic() < end:
+                time.sleep(0.01)
+            return ok()
+        with mock.patch.object(bridge.Emulator, "WAIT_FOR_PAGE", 0.2), mock.patch.object(bridge.log, "info", side_effect=info):
+            dev = bridge.Device(ready.set, on_line, emulator=hub)
+            page, _ = hub.attach()
+            self.addCleanup(hub.detach, page)
+            self.assertTrue(ready.wait(5))
+            hub.heard(page, b"tap\n")
+            self.assertTrue(until(lambda: handled == ["tap"]))
+            said = time.monotonic()
+            hub.heard(page, b"taps 3\nclock on\n")
+            self.assertTrue(until(lambda: "clock on" in logged), "the board's next lines waited on the tap's reaction")
+            self.assertLess(logged["clock on"] - said, 1.0)
+            self.assertEqual(handled, ["tap"])                  # still in the tap's reaction
+            release.set()
+            self.assertTrue(until(lambda: handled == ["tap", "clock on"]))      # then acted on, in order
+
 
 class SoundTest(unittest.TestCase):
     """Sage's voice is not made yet: with no sounds.json it is silent; a moment switched on there plays its sound."""
@@ -1524,6 +1555,33 @@ class PanelPieces(BridgeTest):
             self.assertEqual(call("POST", "/settings", b'{"tap_g": 0.2}', {"Sec-Fetch-Site": "cross-site"})[0], 403)
 
 
+class NothingWaitsOnTheMind(BridgeTest):
+    """However long the mind takes to answer, a hook is answered at once (curl gives up after a second)."""
+
+    def test_a_hook_is_answered_while_the_mind_takes_its_time(self):
+        import urllib.request
+        class Slow(FakeMind):
+            def ask(self, signal, **context):
+                time.sleep(2)
+                return super().ask(signal, **context)
+        self.b.mind = Slow({"oops": "work_oops"})
+        server = bridge.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        body = json.dumps({"hook_event_name": "PostToolUseFailure", "session_id": "a", "cwd": "/x"}).encode()
+        with mock.patch.object(bridge, "buddy", self.b):
+            t = time.monotonic()
+            req = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/hook", data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertEqual(r.status, 204)
+            self.assertLess(time.monotonic() - t, 1.0)
+            end = time.monotonic() + 5
+            while "e work_oops" not in self.b.dev.sent and time.monotonic() < end:
+                time.sleep(0.02)
+        self.assertIn("e work_oops", self.b.dev.sent)          # and its act played once the mind answered
+
+
 class MindFallback(BridgeTest):
     """Without a mind, or with one that is not ready or does not answer: the plain events the art holds, and the board's
     own choice of a tap and a fidget."""
@@ -1682,6 +1740,21 @@ class MindProcess(unittest.TestCase):
         self.assertLess(time.time() - t, 1)
         self.assertIsNone(m.proc)                                # stuck: stopped, to be started again later
         self.assertGreater(m.retry_at, 0)
+
+    def test_one_that_stops_reading_never_holds_up_its_caller(self):
+        # it answers the art, then its thread blocks and it reads nothing more: what it is told fills the pipe, and a
+        # write into a full pipe waits for ever, so the caller (the board's lines, a hook) must never be the one writing
+        m = self.mind(art="x", script=self.script("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);"), answer=0.05)
+        self.assertTrue(self.ready(m))
+        answers = []
+        def ask():
+            for _ in range(3):
+                answers.append(m.ask("tap", note="x" * 100_000))      # (more than a pipe holds)
+        t = threading.Thread(target=ask, daemon=True)
+        t.start(); t.join(3)
+        self.assertFalse(t.is_alive(), "a caller waited on a mind that stopped reading")
+        self.assertEqual(answers, [None, None, None])
+        self.assertIsNone(m.proc)                                # stuck: stopped, to be started again later
 
     def test_the_bridge_carries_on_when_the_mind_dies_in_a_hook(self):
         m = self.mind(art="x", script=self.script("process.exit(1);"))

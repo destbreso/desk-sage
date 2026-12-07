@@ -185,6 +185,8 @@ BOARD_COMMANDS = [                      # (pattern, the start of the board's ans
     (r"\?", "ok mode="), (r"W", "ok wifi="),
 ]
 BOARD_WAIT = 2.5                        # seconds a board command waits for the board's answer
+INBOX = 2000                            # the board's lines waiting to be acted on, at most (about 80 s of frame times)
+WRITE_TIMEOUT = 1.0                     # seconds a line to the board may take to write before the write fails
 SETTINGS = {                            # the panel's settings: config.json's key, and what a value must be
     "clock_look": lambda v: v in ("a", "b", "c"),
     "clock_idle": lambda v: type(v) is int and 0 <= v <= 240,
@@ -200,6 +202,7 @@ MIND_SIGNALS = ("tests", "build", "commit", "push", "deploy", "conflict", "rollb
                 "oops", "waiting", "idle", "busy", "work", "save", "debug", "problems", "usage", "tap", "shake", "moved", "spun")
 MIND_ANSWER = 0.3                       # seconds it has to answer before the bridge goes on without it
 MIND_RETRY = (2, 300)                   # once it stops: the first wait before starting it again, and the longest
+MIND_BACKLOG = 64                       # messages written to the mind and not yet read by it, at most
 WAIT_ASK = 30                           # while you're kept waiting, it is told so this often (it keeps its own cooldown)
 # Slack, polled with your user token (see class SlackWatch). config.json: "slack_token" (xoxp-..., never
 # logged), "slack_vips" (names as Slack shows them), optional "slack_vip_minutes" (how long a letter lasts).
@@ -546,7 +549,11 @@ class Device:
         self.streaming = lambda: False # readout lines go to a stream rather than bridge.log while this is true
         self.emulator = emulator
         self.link, self._last_err = None, {}
+        # what the board says is read in one thread and acted on in another, in order: a slow reaction (the mind's
+        # answer, a write, a stalled machine) never holds up reading the next line
+        self.inbox, self.behind = queue.Queue(maxsize=INBOX), False
         threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._act, daemon=True).start()
 
     @property
     def connected(self):
@@ -583,7 +590,7 @@ class Device:
                     # answer the board never gives
                     host, port = p[len("socket://"):].rsplit(":", 1)
                     ip = so.getaddrinfo(host, int(port), so.AF_INET, so.SOCK_STREAM)[0][4][0]
-                    s = serial.serial_for_url(f"socket://{ip}:{port}", timeout=0.3)
+                    s = serial.serial_for_url(f"socket://{ip}:{port}", timeout=0.3, write_timeout=WRITE_TIMEOUT)
                     sock = getattr(s, "_socket", None)
                     if sock:                   # notice a board that vanished from the network
                         sock.setsockopt(so.SOL_SOCKET, so.SO_KEEPALIVE, 1)
@@ -594,7 +601,7 @@ class Device:
                     s.write(f"k {read_config().get('board_token', '')}\n".encode())
                     self.link = "wifi"
                 else:
-                    s = serial.Serial(); s.port, s.baudrate, s.timeout = p, 115200, 0.3
+                    s = serial.Serial(); s.port, s.baudrate, s.timeout, s.write_timeout = p, 115200, 0.3, WRITE_TIMEOUT
                     s.dtr = False; s.rts = False      # don't reset the board when opening
                     s.open()
                     self.link = "usb"
@@ -620,7 +627,7 @@ class Device:
                 self.ser = self._open()
                 if not self.ser:
                     time.sleep(3); continue
-                time.sleep(0.3); self._call(self.on_ready)
+                time.sleep(0.3); self._later(self.on_ready)
             if self.link == "wifi" and time.time() - usb_checked > self.USB_CHECK:
                 usb_checked = time.time()
                 if self.usb_ports() and not os.environ.get("DESKBUDDY_PORT"):
@@ -634,17 +641,32 @@ class Device:
                         log.info("board: %s", text)
                     # board rebooted, or it had given up on us (no heartbeat) and gone its own way
                     if "sage ready" in text or text == "resync":
-                        self._call(self.on_ready)
+                        self._later(self.on_ready)
                     elif (text == "tap" or text.startswith(("shake", "moved ", "spun ", "clip gone ", "clock ", "ok ") + READOUTS)) and self.on_line:
-                        self._call(self.on_line, text)
+                        self._later(self.on_line, text)
                     elif text == "err pairing":
                         log.info("the board refused our pairing token: run tools/wifi_setup.py again")
             except Exception as e:
                 self._drop(f"{self.link or 'link'} lost: {e}")
 
+    def _later(self, fn, *a):
+        """Hand a reaction to the thread that acts on the board's lines; never waits."""
+        try:
+            self.inbox.put_nowait((fn, a))
+            self.behind = False
+        except queue.Full:                  # stuck far behind: drop rather than stop reading, and say so once
+            if not self.behind:
+                self.behind = True
+                log.info("the bridge is behind the board: its lines are read but not acted on until it catches up")
+
+    def _act(self):
+        while True:
+            fn, a = self.inbox.get()
+            self._call(fn, *a)
+
     @staticmethod
     def _call(fn, *a):
-        """Run a bridge callback; a bug in one must not take down the serial reader."""
+        """Run a bridge callback; a bug in one must not take down the thread that runs it."""
         try: fn(*a)
         except Exception: log.exception("serial callback failed")
 
@@ -653,7 +675,9 @@ class Device:
             if not self.ser:
                 return False
             try:
-                self.ser.write((cmd + "\n").encode()); self.ser.flush()
+                # bounded by WRITE_TIMEOUT; no flush: pyserial writes straight to the port, and a flush (tcdrain) only
+                # waits for the bytes to go out, with no bound at all if a USB serial driver wedges
+                self.ser.write((cmd + "\n").encode())
                 if not quiet: log.info("-> %s", cmd)
             except Exception as e:
                 log.info("write failed: %s", e); return False
@@ -677,12 +701,14 @@ class Mind:
     context a reaction needs: never a command or a prompt), it answers with the act Sage plays, from its table of
     reactions and the website's own patience; one line of JSON each way, the contract in mind/README.md.
     If Node or the mind is missing, too slow or stops, ask() returns None and the bridge does what it did before the
-    mind. Each trouble is logged once, and a stopped mind is started again, waiting longer each time."""
+    mind. Each trouble is logged once, and a stopped mind is started again, waiting longer each time.
+    Nothing here waits longer than `answer` on the caller's thread: what it is told is written by a thread of its own
+    (a mind that stops reading fills a pipe, and that write would wait for ever), and a stopped one is reaped in another."""
 
     def __init__(self, art=None, script=MIND_SCRIPT, node=None, answer=MIND_ANSWER, start=True):
         self.art, self.script, self.node, self.answer = art, script, node, answer
-        self.lock, self.writing = threading.Lock(), threading.Lock()
-        self.proc, self.ready, self.acts, self.n, self.pending = None, False, 0, 0, {}
+        self.lock = threading.Lock()
+        self.proc, self.out, self.ready, self.acts, self.n, self.pending = None, None, False, 0, 0, {}
         self.retry_at, self.wait, self.slow = 0.0, MIND_RETRY[0], 0
         self.said, self.error = None, ""                   # the trouble last logged (each is said once), its stderr
         if start:
@@ -710,10 +736,12 @@ class Mind:
         except OSError as e:
             self._trouble(f"can't start it ({e})")
             return self._later()
+        out = queue.Queue(maxsize=MIND_BACKLOG)
         with self.lock:
-            self.proc, self.ready, self.acts, self.slow, self.error = proc, False, 0, 0, ""
+            self.proc, self.out, self.ready, self.acts, self.slow, self.error = proc, out, False, 0, 0, ""
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
         threading.Thread(target=self._errors, args=(proc,), daemon=True).start()
+        threading.Thread(target=self._write, args=(proc, out), daemon=True).start()
         self._send(proc, {"id": 0, "signal": "art", "protocol": MIND_PROTOCOL, **({"path": self.art} if self.art else {"acts": []})})
 
     def keep_alive(self):
@@ -723,20 +751,46 @@ class Mind:
 
     def stop(self):
         with self.lock:
-            proc, self.proc, self.ready = self.proc, None, False
+            proc, out, self.proc, self.out, self.ready = self.proc, self.out, None, None, False
+        self._close(out)
         if proc:
             proc.kill()
-            proc.wait()
-            try: proc.stdin.close()
-            except Exception: pass
+            threading.Thread(target=self._reap, args=(proc,), daemon=True).start()
+
+    @staticmethod
+    def _close(out):
+        if out:
+            try: out.put_nowait(None)                 # its writer ends
+            except queue.Full: pass                   # (or ends when its write fails, the mind gone)
+
+    @staticmethod
+    def _reap(proc):
+        proc.wait()
+        try: proc.stdin.close()
+        except Exception: pass
 
     def _send(self, proc, msg):
+        """Hand a message to the mind's writer; never waits. False when it stopped or has not read the last
+        MIND_BACKLOG messages."""
+        with self.lock:
+            out = self.out if self.proc is proc else None
+        if out is None:
+            return False
         try:
-            with self.writing:
-                proc.stdin.write(json.dumps(msg) + "\n"); proc.stdin.flush()
+            out.put_nowait(json.dumps(msg) + "\n")
             return True
-        except (OSError, ValueError):
-            return False                              # it stopped: _read says so
+        except queue.Full:
+            return False
+
+    def _write(self, proc, out):
+        while True:
+            line = out.get()
+            if line is None:
+                return
+            try:
+                proc.stdin.write(line); proc.stdin.flush()
+            except (OSError, ValueError):
+                return                                # it stopped: _read says so
 
     def _errors(self, proc):
         for line in proc.stderr:                      # only its own failures: it is never told anything of yours
@@ -776,8 +830,9 @@ class Mind:
         with self.lock:
             if self.proc is not proc:
                 return                                # stopped on purpose
-            self.proc, self.ready = None, False
+            out, self.proc, self.out, self.ready = self.out, None, None, False
             waiting, self.pending = list(self.pending.values()), {}
+        self._close(out)
         for w in waiting:
             w[0].set()
         self._trouble(f"it stopped (exit {code}{': ' + self.error if self.error else ''})")
