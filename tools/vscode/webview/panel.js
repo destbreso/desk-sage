@@ -11,6 +11,9 @@
 
   let view = null, tells = {}, readouts = { turns: false, frames: false }, catalogue = {}, names = [], replica = null, ids = 0;
   const pending = new Map();
+  // (a box changed here keeps its new value until the host says the setting is written: a view sent before that
+  // still carries the old one)
+  const telling = new Map();
   const words = (act) => (catalogue[act] || [])[0] || '';
   const LOOKS = { a: 'stacked', b: 'one line', c: 'segments' };
   const TIPS = { look: $('look').dataset.tip, saver: $('saver').dataset.tip, tap: $('tap').dataset.tip };   // (as the page has them)
@@ -106,7 +109,7 @@
     fill($('slack'), s.slack_vip_minutes);
     const mindOn = v.mind ? !v.mind.off : true;
     $('mind').setAttribute('aria-checked', String(mindOn)); $('mindWord').textContent = mindOn ? 'on' : 'off';
-    for (const box of $('tells').querySelectorAll('input')) box.checked = !!tells[box.dataset.tell];
+    for (const box of $('tells').querySelectorAll('input')) { const t = telling.get(box.dataset.tell); box.checked = t ? t.on : !!tells[box.dataset.tell]; }
     for (const [id, ok] of [['saver', live], ['tap', !off], ['slack', !off]]) $(id).disabled = !ok;
     for (const b of $('look').querySelectorAll('button')) b.disabled = !live;
     $('mind').setAttribute('aria-disabled', String(off));
@@ -141,11 +144,20 @@
     pending.set(id, { el, slow });
     if (el) el.classList.remove('done', 'failed');
     vscode.postMessage(type === 'do' ? { type, id, action, arg } : { type, id, ...arg });
+    return id;
   }
+  // feedback in a button's icon: its own swapped and given back, or one added for the moment and taken away. A control
+  // that is not a button (a segment of the look, the mind's switch) gets none: its own state and the note say it
   function swapIcon(el, icon) {
-    let i = el.querySelector('.ci');
-    if (!i && icon) { i = document.createElement('i'); i.setAttribute('aria-hidden', 'true'); el.prepend(i); }
-    if (i) { if (!i.dataset.was) i.dataset.was = i.className; i.className = icon ? `ci ${icon}` : i.dataset.was; }
+    if (!el.classList.contains('btn')) return;
+    let i = el.querySelector(':scope > .ci');
+    if (!i) {
+      if (!icon) return;
+      i = document.createElement('i'); i.dataset.added = ''; i.setAttribute('aria-hidden', 'true'); el.prepend(i);
+    } else if (!('own' in i.dataset) && !('added' in i.dataset)) i.dataset.own = i.className;
+    if (icon) i.className = `ci ${icon}`;
+    else if ('added' in i.dataset) i.remove();
+    else i.className = i.dataset.own;
   }
   function result(m) {
     const p = pending.get(m.id);
@@ -156,9 +168,14 @@
         el.classList.remove('waiting'); el.removeAttribute('aria-busy');
         el.classList.add(m.ok ? 'done' : 'failed');
         swapIcon(el, m.ok ? 'i-check' : 'i-warning');
-        if (m.ok) setTimeout(() => { el.classList.remove('done'); swapIcon(el, null); }, 1500);
+        if (m.ok) setTimeout(() => { if (el.classList.contains('waiting')) return; el.classList.remove('done'); swapIcon(el, null); }, 1500);
         else el.addEventListener('click', () => { el.classList.remove('failed'); swapIcon(el, null); }, { once: true, capture: true });
       }
+    }
+    for (const [what, t] of telling) {
+      if (t.id !== m.id) continue;
+      telling.delete(what);
+      if (m.ok) tells[what] = t.on; else render();
     }
     note(m.ok ? 'done' : 'failed', m.message);
   }
@@ -236,7 +253,9 @@
     });
   });
   $('mind').addEventListener('click', (e) => { const b = e.currentTarget; if (b.getAttribute('aria-disabled') === 'true') return; setting('mind', b.getAttribute('aria-checked') !== 'true', b); });
-  for (const box of $('tells').querySelectorAll('input')) box.addEventListener('change', () => { tells[box.dataset.tell] = box.checked; ask(null, { what: box.dataset.tell, on: box.checked }, null, 'tell'); });
+  for (const box of $('tells').querySelectorAll('input')) {
+    box.addEventListener('change', () => telling.set(box.dataset.tell, { on: box.checked, id: ask(null, { what: box.dataset.tell, on: box.checked }, null, 'tell') }));
+  }
 
   // the sections, folded and open as you left them
   for (const [head, body] of [['doHead', 'doBody'], ['setHead', 'setBody']]) {
@@ -263,22 +282,23 @@
 
   // ── tooltips: on every control that has one, after a moment, and with the keyboard too ──
   const tip = $('tip');
-  let tipFor = null, tipTimer = 0;
-  function showTip(el) {
+  let tipFor = null, tipBy = null, tipTimer = 0;
+  // (the tip may sit on what holds the control, a radio group or a box's label; the control in focus is described by it)
+  function showTip(el, by = el) {
     const text = el.dataset.why && el.getAttribute('aria-disabled') === 'true' ? el.dataset.why : el.dataset.tip;
     if (!text) return;
-    tip.textContent = text; tip.hidden = false; tipFor = el;
-    el.setAttribute('aria-describedby', 'tip');
+    tip.textContent = text; tip.hidden = false; tipFor = el; tipBy = by;
+    by.setAttribute('aria-describedby', 'tip');
     const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
     const below = r.bottom + 6 + h < window.innerHeight;
     tip.style.left = `${Math.max(4, Math.min(window.innerWidth - w - 4, r.left))}px`;
     tip.style.top = `${below ? r.bottom + 6 : r.top - h - 6}px`;
   }
-  function hideTip() { clearTimeout(tipTimer); if (tipFor) tipFor.removeAttribute('aria-describedby'); tip.hidden = true; tipFor = null; }
+  function hideTip() { clearTimeout(tipTimer); if (tipBy) tipBy.removeAttribute('aria-describedby'); tip.hidden = true; tipFor = tipBy = null; }
   const tipTarget = (e) => e.target.closest && e.target.closest('[data-tip],[data-why]');
   document.addEventListener('pointerover', (e) => { const el = tipTarget(e); if (el && el !== tipFor) { hideTip(); tipTimer = setTimeout(() => showTip(el), 500); } });
   document.addEventListener('pointerout', (e) => { const el = tipTarget(e); if (el && !el.contains(e.relatedTarget)) hideTip(); });
-  document.addEventListener('focusin', (e) => { const el = tipTarget(e); hideTip(); if (el && el.matches(':focus-visible')) tipTimer = setTimeout(() => showTip(el), 500); });
+  document.addEventListener('focusin', (e) => { const el = tipTarget(e); hideTip(); if (el && e.target.matches(':focus-visible')) tipTimer = setTimeout(() => showTip(el, e.target), 500); });
   document.addEventListener('focusout', hideTip);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
   window.addEventListener('scroll', hideTip, true);

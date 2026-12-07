@@ -65,8 +65,10 @@ const NAMES = Object.keys(CATALOGUE).concat(['hello']).sort();
 const b = await browser({ width: 380, height: 900 });
 const failures = [];
 const check = (what, ok) => { if (!ok) failures.push(what); };
-async function open(theme, { art = true, folds } = {}) {
-  await b.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false });
+let W = 380;
+async function open(theme, { art = true, folds, width = 380 } = {}) {
+  W = width;
+  await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: 900, deviceScaleFactor: 2, mobile: false });
   await b.ev('window.__out = null; true').catch(() => {});
   await b.go(`${base}/page/${theme}?${Math.random()}`);
   // (this page, loaded, its script started: not the one before it still unloading)
@@ -80,13 +82,15 @@ async function open(theme, { art = true, folds } = {}) {
   }
 }
 const post = (m) => b.ev(`window.postMessage(${JSON.stringify(m)}, '*'); new Promise((r) => setTimeout(r, 60))`);
-async function shot(name) {
+// (the whole panel, or one part of it)
+async function shot(name, part = 'app') {
   const h = await b.ev("Math.ceil(document.getElementById('app').getBoundingClientRect().bottom)");
-  await b.send('Emulation.setDeviceMetricsOverride', { width: 380, height: h, deviceScaleFactor: 2, mobile: false });
+  await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: h, deviceScaleFactor: 2, mobile: false });
   await sleep(250);
-  writeFileSync(join(OUT, `${name}.png`), Buffer.from(await b.shot({ x: 0, y: 0, width: 380, height: h }), 'base64'));
-  await b.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false });
-  console.log(name, 380, 'x', h);
+  const [y, bottom] = await b.ev(`(() => { const r = document.getElementById('${part}').getBoundingClientRect(); return [Math.floor(r.top), Math.ceil(r.bottom)]; })()`);
+  writeFileSync(join(OUT, `${name}.png`), Buffer.from(await b.shot({ x: 0, y, width: W, height: bottom - y }), 'base64'));
+  await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: 900, deviceScaleFactor: 2, mobile: false });
+  console.log(name, W, 'x', bottom - y);
 }
 
 try {
@@ -174,6 +178,80 @@ try {
   await post({ type: 'view', view: { ...live, settings: { ...live.settings, tap_g: null } }, tells: TELLS });
   tap = await field('tap');
   check('a tap threshold not yet said is empty, and its tip says so', tap.value === '' && tap.placeholder === '' && /Not said by the board yet\.$/.test(tap.tip));
+
+  // 06: the settings in a narrow sidebar, after every segment of the look and the mind's switch were clicked: no icon
+  // left in them, no segment's words wrapped or cut, nothing past the panel's edge. Then the editor's boxes, unticked,
+  // stay so while views sent before the setting was written still say they are on
+  const lastOut = () => b.ev('window.__out.at(-1)');
+  for (const width of [300, 240, 200, 170]) {
+    await open('dark', { art: false, folds: [['setHead', true]], width });
+    let shown = { ...live, settings: { ...live.settings } };
+    await post({ type: 'view', view: shown, tells: TELLS });
+    for (const [sel, change] of [['#look [data-look=a]', { clock_look: 'a' }], ['#look [data-look=b]', { clock_look: 'b' }], ['#look [data-look=c]', { clock_look: 'c' }], ['#mind', { mind: false }]]) {
+      await b.ev(`document.querySelector('${sel}').click()`);
+      await sleep(320);                                   // (long enough to wait, as a slow board makes it)
+      check(`${width} px: ${sel} waits without an icon`, await b.ev(`!document.querySelector('${sel} i')`));
+      await post({ type: 'result', id: (await lastOut()).id, ok: true, message: 'saved' });
+      shown = { ...shown, settings: { ...shown.settings, ...change }, mind: change.mind === false ? { ready: false, off: true } : shown.mind };
+      await post({ type: 'view', view: shown, tells: TELLS });
+    }
+    await sleep(1700);                                    // (past the moment a button shows it was done)
+    check(`${width} px: no icon left in the look or the switch`, await b.ev(`!document.querySelector('#look i, #mind i, .sw i')`));
+    check(`${width} px: the switch says off`, await b.ev(`document.getElementById('mind').getAttribute('aria-checked') === 'false'`));
+    const fit = await b.ev(`(() => {
+      const edge = document.documentElement.clientWidth, segs = [...document.querySelectorAll('#look button')];
+      const body = document.getElementById('setBody');
+      return { scroll: body.scrollWidth <= body.clientWidth, oneLine: segs.every((x) => x.offsetHeight === 22 && x.scrollWidth <= x.clientWidth && x.scrollHeight <= x.clientHeight),
+        // (every control and every word of the settings inside the body's right padding, a segment's shared border allowed)
+        past: [...document.querySelectorAll('#setBody :is(button, input, label, .k, .hint, #mindWord)')].filter((x) => x.getBoundingClientRect().right > edge - 13).map((x) => x.id || x.textContent.trim() || x.className),
+        checked: document.querySelector('#look [aria-checked=true]').dataset.look }; })()`);
+    check(`${width} px: nothing past the panel's edge${fit.past.length ? `: ${fit.past.join(', ')}` : ''}`, fit.scroll && !fit.past.length);
+    check(`${width} px: every segment's words on one line, none cut`, fit.oneLine);
+    check(`${width} px: the look the board took is the one checked`, fit.checked === 'c');
+    await shot(`settings-${width}-dark`, 'setSec');
+  }
+  // a button with no icon of its own shows one only for the moment; one with its own gets it back
+  await open('dark', { art: false, width: 300 });
+  await post({ type: 'view', view: live, tells: TELLS });
+  for (const id of ['nap', 'clock']) {
+    await b.ev(`document.getElementById('${id}').click()`);
+    await sleep(320);
+    await post({ type: 'result', id: (await lastOut()).id, ok: true, message: 'done' });
+    check(`${id} shows it was done`, await b.ev(`!!document.querySelector('#${id} .i-check')`));
+  }
+  await sleep(1700);
+  check('the nap button left as it was, with no icon', await b.ev(`document.getElementById('nap').querySelectorAll('i').length === 0`));
+  check('the clock button given its own icon back', await b.ev(`document.querySelectorAll('#clock i').length === 1 && document.querySelector('#clock i').className === 'ci i-watch'`));
+  // the editor's boxes
+  await open('dark', { art: false, folds: [['setHead', true]], width: 300 });
+  await post({ type: 'view', view: live, tells: TELLS });
+  const box = (what) => b.ev(`document.querySelector('[data-tell=${what}]').checked`);
+  await b.ev(`document.querySelector('[data-tell=saves]').click()`);
+  const told = await lastOut();
+  check('unticking a box asks for it written', told.type === 'tell' && told.what === 'saves' && told.on === false);
+  await post({ type: 'view', view: live, tells: TELLS });
+  check('a view sent before it was written does not tick it again', !(await box('saves')));
+  await post({ type: 'result', id: told.id, ok: true, message: "the editor doesn't tell Sage about saves" });
+  await b.ev(`document.getElementById('turns').click()`);
+  check('once written it stays unticked, whatever draws the panel again', !(await box('saves')));
+  await post({ type: 'view', view: live, tells: { ...TELLS, saves: false } });
+  check('and the views after it agree', !(await box('saves')));
+  await b.ev(`document.querySelector('[data-tell=builds]').click()`);
+  await post({ type: 'result', id: (await lastOut()).id, ok: false, message: "Couldn't save it in your settings" });
+  check('a box that could not be written goes back to what the settings say', await box('builds'));
+  await b.ev(`document.getElementById('tells').scrollIntoView({ block: 'center' })`);
+  await sleep(100);
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  const at = await b.ev(`(() => { const r = document.querySelector('[data-tell=git]').parentElement.getBoundingClientRect(); return [r.left + 30, r.top + r.height / 2]; })()`);
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
+  await sleep(700);
+  check('each box explains itself', await b.ev(`!document.getElementById('tip').hidden && /never the branch/.test(document.getElementById('tip').textContent)`));
+  // (as it is on screen, the tip open: the clip in the page's coordinates)
+  const clip = await b.ev(`(() => { const a = document.getElementById('tellsHead').getBoundingClientRect(), t = document.getElementById('tip').getBoundingClientRect();
+    const top = Math.min(a.top, t.top) - 8, bottom = Math.max(document.getElementById('tells').getBoundingClientRect().bottom, t.bottom) + 8;
+    return { x: 0, y: Math.floor(top + scrollY), width: ${W}, height: Math.ceil(bottom - top) }; })()`);
+  writeFileSync(join(OUT, 'settings-tells-tip-dark.png'), Buffer.from(await b.shot(clip), 'base64'));
+  console.log('settings-tells-tip-dark', clip.width, 'x', clip.height);
   if (b.errors.length) failures.push(...b.errors.slice(0, 5));
 } catch (e) {
   failures.push(String(e && e.stack || e));

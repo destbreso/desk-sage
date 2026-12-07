@@ -79,8 +79,14 @@ class Panel {
       return this.sendArt();
     }
     if (m.type === 'tell' && TELLS.includes(m.what)) {
-      await vscode.workspace.getConfiguration('deskSage').update(`tell.${m.what}`, !!m.on, vscode.ConfigurationTarget.Global);
-      return this.post({ type: 'result', id: m.id, ok: true, message: `the editor ${m.on ? 'tells' : "doesn't tell"} Sage about ${{ saves: 'saves', builds: 'builds and tests', debugging: 'debugging', git: 'commits and pushes', errors: 'errors', taskStarts: 'tasks starting' }[m.what]}` });
+      const what = { saves: 'saves', builds: 'builds and tests', debugging: 'debugging', git: 'commits and pushes', errors: 'errors', taskStarts: 'tasks starting' }[m.what];
+      // (the panel keeps the box as it was set until this answer, so it always comes, written or not)
+      try {
+        await vscode.workspace.getConfiguration('deskSage').update(`tell.${m.what}`, !!m.on, vscode.ConfigurationTarget.Global);
+      } catch (e) {
+        return this.post({ type: 'result', id: m.id, ok: false, message: `Couldn't save it in your settings: ${(e && e.message) || e}` });
+      }
+      return this.post({ type: 'result', id: m.id, ok: true, message: `the editor ${m.on ? 'tells' : "doesn't tell"} Sage about ${what}` });
     }
     if (m.type === 'command' && /^deskSage\.[A-Za-z]+$|^workbench\.action\.openSettings$/.test(m.command || '')) return vscode.commands.executeCommand(m.command, ...(m.args || []));
     if (m.type !== 'do') return undefined;

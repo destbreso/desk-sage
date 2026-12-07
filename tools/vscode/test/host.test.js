@@ -90,6 +90,33 @@ test('every action from the panel goes through the host, and says what happened 
   assert.equal(lastResult().message, "the editor doesn't tell Sage about saves");
 });
 
+test('a box of the editor is always answered, written or not, and a view after it carries what was written', async () => {
+  const get = F.fake.workspace.getConfiguration;
+  F.fake.workspace.getConfiguration = (section) => ({ ...get(section), update: async () => { throw new Error('settings.json could not be written'); } });
+  try {
+    await panelView.receive({ type: 'tell', id: 30, what: 'git', on: false });
+    assert.equal(lastResult().id, 30); assert.equal(lastResult().ok, false);
+    assert.equal(lastResult().message, "Couldn't save it in your settings: settings.json could not be written");
+  } finally { F.fake.workspace.getConfiguration = get; }
+  await panelView.receive({ type: 'tell', id: 31, what: 'errors', on: false });
+  assert.equal(lastResult().ok, true);
+  const at = panelView.sent.findIndex((m) => m.type === 'result' && m.id === 31);
+  const later = panelView.sent.slice(at).filter((m) => m.type === 'view');
+  api.panel.show();
+  assert.equal(panelView.sent.filter((m) => m.type === 'view').at(-1).tells.errors, false);
+  for (const v of later) assert.equal(v.tells.errors, false);
+  await panelView.receive({ type: 'tell', id: 32, what: 'errors', on: true });
+});
+
+test('each box of the editor explains itself with its setting\'s own description', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')), html = fs.readFileSync(path.join(__dirname, '..', 'webview', 'panel.html'), 'utf8');
+  const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const boxes = [...html.matchAll(/<label data-tip="([^"]*)"><input type="checkbox" data-tell="(\w+)">/g)];
+  assert.deepEqual(boxes.map((m) => m[2]), ['saves', 'builds', 'debugging', 'git', 'errors', 'taskStarts']);
+  for (const [, tip, what] of boxes) assert.equal(unescape(tip), pkg.contributes.configuration.properties[`deskSage.tell.${what}`].description, what);
+  assert.match(html, /id="tellsWhat">[^<]+never a name, code or a command\.</);
+});
+
 test('a setting is said saved only when the board took it', async () => {
   fb.refuses = ['clock_idle'];
   try {

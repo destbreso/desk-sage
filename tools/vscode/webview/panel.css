@@ -141,8 +141,12 @@ kbd { font: 11px var(--mono); color: var(--faint); }
 /* settings */
 .set { display: grid; grid-template-columns: 112px 1fr; row-gap: 8px; column-gap: 10px; align-items: center; font-size: 11.5px; }
 .set .k { color: var(--dim); }
-.seg { display: inline-flex; }
-.seg button { border: 1px solid var(--inputline); background: transparent; height: 22px; padding: 0 7px; margin-right: -1px; color: var(--dim); font: 11px var(--mono); cursor: pointer; }
+/* the look's segments beside its label when they fit and under it when they don't, never wrapped inside a button; in
+   the narrowest sidebar they take rows of their own, each row filled */
+.set .wide { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 5px; }
+.set .wide > .k { flex: 0 0 112px; }
+.seg { display: flex; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; padding-bottom: 1px; }
+.seg button { border: 1px solid var(--inputline); background: transparent; height: 22px; padding: 0 7px; margin: 0 -1px -1px 0; flex: 1 0 auto; white-space: nowrap; color: var(--dim); font: 11px var(--mono); cursor: pointer; }
 .seg button[aria-checked="true"] { border-color: var(--g); color: var(--gtext); position: relative; z-index: 1; }
 .seg button.first { border-style: dashed; color: var(--faint); position: relative; z-index: 1; }   /* the board's default, not yet said */
 .seg button:hover { background: var(--hover); }
@@ -151,11 +155,18 @@ kbd { font: 11px var(--mono); color: var(--faint); }
 .num:focus { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
 .num.failed { border-color: var(--amber); }
 .hint { color: var(--faint); font-size: 10.5px; }
+.hint.lead { color: var(--dim); margin: -1px 0 7px; line-height: 1.45; }
+/* a sidebar too narrow for a label and its control side by side: each label over its control */
+@media (max-width: 279px) {
+  .set { grid-template-columns: minmax(0, 1fr); row-gap: 3px; }
+  .set > .k, .set .wide > .k { flex-basis: 100%; margin-top: 6px; }
+  .set > .k:first-child, .set .wide:first-child > .k { margin-top: 0; }
+}
 .sw { width: 28px; height: 14px; border: 1px solid var(--g); display: inline-block; position: relative; vertical-align: -2px; margin-right: 6px; background: transparent; padding: 0; cursor: pointer; }
 .sw::after { content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; background: var(--g); }
 .sw[aria-checked="false"] { border-color: var(--inputline); }
 .sw[aria-checked="false"]::after { right: auto; left: 2px; background: var(--faint); }
-.checks { display: grid; grid-template-columns: 1fr 1fr; row-gap: 4px; column-gap: 6px; font-size: 11.5px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); row-gap: 4px; column-gap: 6px; font-size: 11.5px; }
 .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .checks input { appearance: none; -webkit-appearance: none; width: 12px; height: 12px; margin: 0; border: 1px solid var(--inputline); background: transparent; display: inline-grid; place-content: center; cursor: pointer; }
 .checks input:checked { background: var(--g); border-color: var(--g); }

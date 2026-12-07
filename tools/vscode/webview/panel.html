@@ -75,9 +75,11 @@
     <h2 class="sh"><button class="fold" id="setHead" aria-expanded="false" aria-controls="setBody"><i class="ci chev" aria-hidden="true"></i>Settings<span class="aside" id="setSummary"></span></button></h2>
     <div class="body" id="setBody" hidden>
       <div class="set">
-        <span class="k" id="lookLabel">Clock look</span>
-        <div class="seg" role="radiogroup" aria-labelledby="lookLabel" id="look" data-tip="How the clock draws the time. Kept by the board.">
-          <button role="radio" aria-checked="false" data-look="a">stacked</button><button role="radio" aria-checked="false" data-look="b">one line</button><button role="radio" aria-checked="false" data-look="c">segments</button>
+        <div class="wide">
+          <span class="k" id="lookLabel">Clock look</span>
+          <div class="seg" role="radiogroup" aria-labelledby="lookLabel" id="look" data-tip="How the clock draws the time. Kept by the board.">
+            <button role="radio" aria-checked="false" data-look="a">stacked</button><button role="radio" aria-checked="false" data-look="b">one line</button><button role="radio" aria-checked="false" data-look="c">segments</button>
+          </div>
         </div>
         <label class="k" for="saver">Screen saver</label>
         <span><input class="num" id="saver" type="number" min="0" max="240" step="1" data-tip="Minutes idle before the clock comes on by itself. Kept by the board."><span class="hint">min idle, 0 for never</span></span>
@@ -91,13 +93,14 @@
         <span><input class="num" id="slack" type="number" min="1" max="1440" step="1" data-tip="How long a letter from someone you chose stays on Sage, read or not."><span class="hint">min held</span></span>
       </div>
       <h3 class="sub" id="tellsHead">The editor tells Sage</h3>
-      <div class="checks" id="tells" role="group" aria-labelledby="tellsHead">
-        <label><input type="checkbox" data-tell="saves">saves</label>
-        <label><input type="checkbox" data-tell="builds">builds and tests</label>
-        <label><input type="checkbox" data-tell="debugging">debugging</label>
-        <label><input type="checkbox" data-tell="git">commits and pushes</label>
-        <label><input type="checkbox" data-tell="errors">errors</label>
-        <label><input type="checkbox" data-tell="taskStarts">tasks starting</label>
+      <p class="hint lead" id="tellsWhat">So Sage reacts to your work here. It hears only that something happened, never a name, code or a command.</p>
+      <div class="checks" id="tells" role="group" aria-labelledby="tellsHead" aria-describedby="tellsWhat">
+        <label data-tip="A file saved (only that it was, never which)."><input type="checkbox" data-tell="saves">saves</label>
+        <label data-tip="A task or a terminal command ending: a build, a test or any that failed, and whether it worked (never its name or the command)."><input type="checkbox" data-tell="builds">builds and tests</label>
+        <label data-tip="A debug session starting and ending."><input type="checkbox" data-tell="debugging">debugging</label>
+        <label data-tip="A commit through VS Code, and a push as git's state shows it (never the branch)."><input type="checkbox" data-tell="git">commits and pushes</label>
+        <label data-tip="The number of errors in the Problems panel, when it changes (never their text)."><input type="checkbox" data-tell="errors">errors</label>
+        <label data-tip="A task starting, a build or a test or other."><input type="checkbox" data-tell="taskStarts">tasks starting</label>
       </div>
     </div>
   </section>
