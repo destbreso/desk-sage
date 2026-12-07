@@ -14,6 +14,7 @@ import * as antenna from './antenna.mjs';
 import { Sprite, color565 } from './lgfx.mjs';
 import { Motion, REST_Y, REST_Z } from './motion.mjs';
 import * as clockface from './clock.mjs';
+import * as ask from './ask.mjs';
 
 export const LOOP = 0, TRANS = 1, EVENT = 2;
 export const MAX_MOODS = 12, MAX_SRC = 33, MAX_SEQ = 750 + MAX_SRC - 1;     // source 0 is the flash art, the rest are clips
@@ -33,6 +34,9 @@ export const CLOCK_OFF = 0, CLOCK_LEAVING = 1, CLOCK_FORMING = 2, CLOCK_SHOWING 
 export const CLOCK_STATES = ['off', 'leaving', 'forming', 'showing', 'unforming', 'returning'];
 export const CLOCK_FORM_TICKS = 64, CLOCK_UNFORM_TICKS = 64, CLOCK_RAIN = 0.25;
 export const IDLE_FIDGETS = 2;                                  // played before the clock comes on by itself
+// the question of a new program (POST /update/ask): how long it waits for three taps, and how long the yes then lasts
+export const ASK_NONE = 0, ASK_WAITING = 1, ASK_YES = 2, ASK_NO = 3, ASK_STATES = ['none', 'waiting', 'yes', 'no'];
+export const ASK_MS = 30000, ARMED_MS = 60000;
 // at rest on the desk, as the sensor reads it (int16 steps of 1/8192 g): up only
 export const AT_REST = [0, Math.round(REST_Y * 8192) / 8192, Math.round(REST_Z * 8192) / 8192, 0, 0, 0];
 
@@ -90,6 +94,8 @@ export class Board {
     this.shakePending = false; this.shakeSecs = 0; this.movedPending = false; this.movedPeak = 0; this.spunPending = false; this.spunTurns = 0;
     this.twistPending = false; this.twistDeg = 0;
     this.doublePending = false; this.triplePending = false; this.lastKnock = 0; this.knocks = 0;   // the run of knocks
+    this.runGiven = false; this.tripleGiven = false;          // a knock of the run came from "X": its triple never says yes
+    this.askNow = ASK_NONE; this.askAt = 0; this.askWhy = '';  // the question of a new program
     this.avg = 1; this.lastInstant = 0; this.joltPending = false; this.joltReport = null;            // imuTask's jolt, and the jolts classified
     this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
@@ -109,7 +115,7 @@ export class Board {
     this.slowestDraw = 0; this.drawMs = 0; this.lastFade = 0; this.lastOverlayTick = 0; this.lastAntenna = -1; this.fpsT0 = null; this.fpsN = 0;
     this.antennaBuf = new Uint8Array(antenna.MAX); this.drawnOnAntenna = null;
     this.rx = ''; this.lineBuf = '';
-    this.noArt = false;
+    this.noArt = false; this.noArtShown = 0;
   }
 
   say(line) { this.out(line); }                                // say(): USB (and the Wi-Fi client, which the emulator has not)
@@ -379,14 +385,17 @@ export class Board {
 
   // ---------- imuTask(): one accelerometer reading, as its jolt in g ----------
   // knock(): a knock at t, in the run of knocks (each 100 to 700 ms after the last: the second a double tap, the third
-  // a triple) and as a tap (under 600 ms after a tap a knock is not a tap of its own; the third is the clock's)
-  knock(t) {
+  // a triple) and as a tap (under 600 ms after a tap a knock is not a tap of its own; the third is the clock's). A run
+  // with a knock given by "X" in it is marked: its triple never says yes to a new program.
+  knock(t, given = false) {
     let third = false;
     if (!this.lastKnock || t - this.lastKnock >= KNOCK_MIN_MS) {
-      this.knocks = this.lastKnock && t - this.lastKnock <= KNOCK_GAP_MS ? this.knocks + 1 : 1;
+      const inRun = !!this.lastKnock && t - this.lastKnock <= KNOCK_GAP_MS;
+      this.knocks = inRun ? this.knocks + 1 : 1;
+      this.runGiven = (inRun && this.runGiven) || given;
       this.lastKnock = t;
       if (this.knocks === 2) this.doublePending = true;
-      if (this.knocks === 3) { this.triplePending = true; third = true; }
+      if (this.knocks === 3) { this.tripleGiven = this.runGiven; this.triplePending = true; third = true; }
     }
     if (!third && t - this.lastTap > TAP_GAP_MS) { this.lastTap = t; this.tapCount++; this.tapPending = true; }
   }
@@ -661,6 +670,60 @@ export class Board {
     }
   }
 
+  // ---------- a new program, only with a yes on the glass: askStart() ... askHands(), onAsk(), onAskState() ----------
+  asking() { return this.askNow === ASK_WAITING || this.askNow === ASK_YES; }
+  askStart() {
+    this.askNow = ASK_WAITING; this.askAt = this.millis(); this.askWhy = '';
+    this.knocks = 0; this.lastKnock = 0;                       // knocksOver(): taps from before never count toward its three
+    this.say('update asked: tap the glass three times within 30 s');
+  }
+  askEnd(why) { this.askNow = ASK_NO; this.askWhy = why; this.lastFrame = -1; this.say(`update refused: ${why}`); }
+  askStep(now) {
+    if (this.askNow === ASK_WAITING && now - this.askAt >= ASK_MS) this.askEnd('no three taps on the glass within 30 s');
+    else if (this.askNow === ASK_YES && now - this.askAt >= ARMED_MS) this.askEnd('the yes was given, but no program came within a minute');
+  }
+  askTaps(now) { const k = this.lastKnock; return k && now - k <= KNOCK_GAP_MS ? Math.min(this.knocks, 3) : 0; }
+  askLeft(now) { return this.askNow === ASK_WAITING ? Math.floor(((ASK_MS - Math.min(now - this.askAt, ASK_MS)) * ask.STEPS + ASK_MS - 1) / ASK_MS) : 0; }
+  askKey(now) { return 0x20000000 | (this.askNow === ASK_YES ? 1 << 12 : 0) | this.askTaps(now) << 8 | this.askLeft(now); }
+  drawAsk(now) {
+    const buf = ask.screen(this.askTaps(now), this.askLeft(now), this.askNow === ASK_YES);
+    this.cv.play(buf, 0, buf.length);
+    this.cv.anchored = false;
+  }
+  askHands() {                                                 // three taps by hand say yes; nothing else is answered or told
+    if (this.triplePending) {
+      this.triplePending = false;
+      if (this.askNow === ASK_WAITING && !this.tripleGiven) { this.askNow = ASK_YES; this.askAt = this.millis(); this.lastFrame = -1; this.say('update confirmed'); }
+    }
+    this.tapPending = this.doublePending = this.twistPending = this.shakePending = this.spunPending = this.movedPending = false;
+    this.reportMotion();
+  }
+  // onAsk(), onAskState(), and onAppData() with onUpdateDone(): the HTTP status and body the board answers with
+  // (the emulator has no program to replace: a program it would take is answered and nothing more)
+  onAsk() { this.askStart(); return { status: 202, body: 'ok, tap the glass three times within 30 s' }; }
+  onAskState() {
+    const gone = this.millis() - this.askAt;
+    const left = this.askNow === ASK_WAITING ? Math.floor((ASK_MS - Math.min(gone, ASK_MS)) / 1000) : this.askNow === ASK_YES ? Math.floor((ARMED_MS - Math.min(gone, ARMED_MS)) / 1000) : 0;
+    return { status: 200, body: { state: ASK_STATES[this.askNow], left, ...(this.askNow === ASK_NO ? { why: this.askWhy } : {}) } };
+  }
+  postApp() {
+    if (this.askNow !== ASK_YES || this.millis() - this.askAt >= ARMED_MS) {
+      const why = 'not confirmed on the device: ask with POST /update/ask, then tap the glass three times';
+      this.say(`update refused: ${why}`);
+      return { status: 403, body: 'err ' + why };
+    }
+    this.askNow = ASK_NONE;                                    // the yes is spent on this program
+    return { status: 200, body: 'ok, restarting' };
+  }
+  // noArtLoop(): no drawings it can read, only the question shows, over the screen that says so
+  noArtLoop(now) {
+    this.askHands();
+    const key = this.asking() ? this.askKey(now) : 0;
+    if (key === (this.noArtShown || 0)) return;
+    if (key) { this.drawAsk(now); this.present(this.fb); } else { this.fb.fill(0); this.present(this.fb); }
+    this.noArtShown = key;
+  }
+
   // ---------- serial: reply(), handleLine(), pollSerial() ----------
   reply() {
     const A = this.A, k = A.kind[this.curSeq];
@@ -744,8 +807,9 @@ export class Board {
       return;
     }
     if (cmd === 'X') {                                         // as if the glass were tapped: one tap given straight, or a run of 2 or 3 knocks
+      if (this.asking()) { this.say('err a new program is asking: only a hand on the glass answers it'); return; }
       const n = toInt(arg), now = this.millis();
-      if (n === 2 || n === 3) for (let i = 0; i < n; i++) this.knock(now + i * KNOCK_MIN_MS); else this.tapPending = true;
+      if (n === 2 || n === 3) for (let i = 0; i < n; i++) this.knock(now + i * KNOCK_MIN_MS, true); else this.tapPending = true;
       return;
     }
     if (cmd === 'M') { this.turnLog = toInt(arg) !== 0; this.say(`ok turnlog=${this.turnLog ? 1 : 0}`); return; }
@@ -824,12 +888,21 @@ export class Board {
     return out;
   }
 
-  // ---------- loop() ----------
-  loop() {
-    this.pollSerial();
-    this.feelTo(this.millis());
-    if (!this.A.ok) return;
-    const A = this.A;
+  // reportMotion(): the jolt and turn reports, with "M 1"
+  reportMotion() {
+    if (this.joltPending) {
+      this.joltPending = false;
+      const r = this.joltReport;
+      if (this.turnLog) this.say(`jolt g=${r.g.toFixed(2)} ms=${r.ms} tilt=${r.tilt.toFixed(0)} turn=${r.turn.toFixed(0)} as=${r.as}`);
+    }
+    if (this.turnPending) {
+      this.turnPending = false;
+      const r = this.turnReport, n = v => v.toFixed(0);
+      if (this.turnLog) this.say(`turn out=${n(r.out)} net=${n(r.net)} all=${n(r.all)} ms=${r.ms} peak=${n(r.peak)} moved=${r.moved.toFixed(2)} shook=${+r.shook} spun=${+r.spun} twist=${+r.twist}`);
+    }
+  }
+  // hands(): what a hand did, answered as Sage or the clock answers it (the question of a new program takes it instead)
+  hands() {
     if (this.tapPending) {
       this.tapPending = false;
       if (!this.clockOn()) {                                   // the clock takes no taps: none is answered, none told
@@ -855,16 +928,7 @@ export class Board {
         this.clockWant = true; this.clockByHand = true; this.idleSince = this.millis(); this.idleFidgets = 0; this.say('clock on');
       }
     }
-    if (this.joltPending) {
-      this.joltPending = false;
-      const r = this.joltReport;
-      if (this.turnLog) this.say(`jolt g=${r.g.toFixed(2)} ms=${r.ms} tilt=${r.tilt.toFixed(0)} turn=${r.turn.toFixed(0)} as=${r.as}`);
-    }
-    if (this.turnPending) {
-      this.turnPending = false;
-      const r = this.turnReport, n = v => v.toFixed(0);
-      if (this.turnLog) this.say(`turn out=${n(r.out)} net=${n(r.net)} all=${n(r.all)} ms=${r.ms} peak=${n(r.peak)} moved=${r.moved.toFixed(2)} shook=${+r.shook} spun=${+r.spun} twist=${+r.twist}`);
-    }
+    this.reportMotion();
     if (this.twistPending) {
       this.twistPending = false;
       this.say(`twist ${this.twistDeg.toFixed(0)}`);           // twisted a quarter out and back and let go: the clock's knob
@@ -901,6 +965,16 @@ export class Board {
         if (was) this.playEvent(g < 0.3 ? 'cam_wake' : g < 0.7 ? 'tap_dizzy' : 'sulk');
       }
     }
+  }
+
+  // ---------- loop() ----------
+  loop() {
+    this.pollSerial();
+    this.feelTo(this.millis());
+    this.askStep(this.millis());
+    if (!this.A.ok) { this.noArtLoop(this.millis()); return; }
+    const A = this.A;
+    if (this.asking()) this.askHands(); else this.hands();
     const now = this.millis();                                 // read after the tap: an act started this pass must not look old
     this.runDemo(now); this.runOffline(now); this.autoBehaviour(now); this.idleClock(now); this.clockStep(now); this.clockChanging(now); this.backlight(now);
     const age = (now - this.seqStart) | 0;                     // signed: something started after 'now' is age 0
@@ -914,8 +988,9 @@ export class Board {
       this.tintR += (this.goalR - this.tintR) * 0.12; this.tintG += (this.goalG - this.tintG) * 0.12; this.tintB += (this.goalB - this.tintB) * 0.12;
       this.lastFrame = -1;
     }
-    const overlayTick = Math.floor(now / 100), ov = this.overlayVisible(now);    // corner extras animate at ~10 fps
-    const ant = this.antennaStep(now);                         // its antenna at 24 steps a second while a ring goes out
+    const asked = this.asking();                               // the question of a new program covers everything else
+    const overlayTick = Math.floor(now / 100), ov = !asked && this.overlayVisible(now);    // corner extras animate at ~10 fps
+    const ant = asked ? -1 : this.antennaStep(now);           // its antenna at 24 steps a second while a ring goes out
     // While its body answers a tilt or a push it shows its balance (sheet 20) instead of what plays, which goes on
     // underneath; it rolls by the whole picture moving sideways.
     const m = this.mo, l = m.lean, lv = m.leanRate, sl = m.slide;
@@ -932,13 +1007,13 @@ export class Board {
       src = A.src[this.balanceSeq]; shown = rd16(A.seqBuf[this.balanceSeq], A.seq[this.balanceSeq] + 2 * (axis * 3 * BALANCE_STEPS + 3 * k + mm));
     }
     const clockShown = this.clockCovers();
-    const frame = clockShown ? this.clockNow(now).key : (src << 16) | shown;
-    const shift = this.clockOn() || Math.abs(sl) < 2 ? 0 : lround(sl);
+    const frame = asked ? this.askKey(now) : clockShown ? this.clockNow(now).key : (src << 16) | shown;
+    const shift = asked || this.clockOn() || Math.abs(sl) < 2 ? 0 : lround(sl);
     if (frame !== this.lastFrame || ant !== this.lastAntenna || (ov && overlayTick !== this.lastOverlayTick) || shift !== this.drawnShift) {
       this.drawnShift = shift;
       this.lastOverlayTick = overlayTick;
       const began = this.micros();
-      if (clockShown) this.drawClock(now); else { this.drawFrame(src, shown); this.clockShown = null; }
+      if (asked) this.drawAsk(now); else if (clockShown) this.drawClock(now); else { this.drawFrame(src, shown); this.clockShown = null; }
       if (shift) { this.rollPicture(shift); this.cv.anchorX += shift * 16; }
       this.drawAntenna(ant);
       this.drawMs = (this.micros() - began) / 1000;            // this machine's time, not the board's
@@ -965,6 +1040,7 @@ export class Board {
       offline: this.offline, heard: this.hostSeen ? now - this.lastHost : null, offlineMark: this.offlineMark(now), anchors: this.A.anchors, antenna: this.drawnOnAntenna, taps: this.tapCount,
       clock: this.clockBase < 0 ? null : (this.clockBase + Math.floor((now - this.clockAt) / 1000)) % 86400,
       clockChange: this.moving.way >= 0 ? ['particles', 'rain', 'decode', 'hour', 'night'][this.moving.way] : null,
+      ask: { state: ASK_STATES[this.askNow], taps: this.askTaps(now), left: this.askLeft(now) },
       clockFace: { state: CLOCK_STATES[this.clockState], on: this.clockWant, by: this.clockByHand ? 'hand' : 'idle', look: 'abc'[this.clockLook], idle: this.clockIdleMin, glyphs: this.face.found },
       frames: A.nFrames, seqs: A.nSeqs, clips: this.clips(), problems: this.problems.slice(),
     };

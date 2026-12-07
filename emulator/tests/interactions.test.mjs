@@ -237,6 +237,42 @@ row('the bridge silent for a minute', m => {}, 66000, {
   'the clock coming': { said: [], then: m => { assert.equal(st(m).offline, true); assert.equal(m.seen.filter(p => p === 'glyph_dissolve').length, 1, 'only the clock\'s own dissolve'); assert.equal(clockState(m), 'showing'); } },
 });
 
+// ---------- a new program asking (POST /update/ask): the question covers the glass for 30 s ----------
+// Three taps by hand say yes; nothing else from a hand is answered or told; the bridge's commands act underneath.
+const ASKING = 'a new program asking';
+const askIs = (state, taps) => m => { const a = st(m).ask; assert.equal(a.state, state); if (taps !== undefined) assert.equal(a.taps, taps); };
+const untouched = all(askIs('waiting'), m => assert.equal(st(m).clockFace.on, false));
+const ASK_CELLS = {
+  'a tap': { said: [], then: askIs('waiting', 1) },
+  'two taps': { said: [], then: askIs('waiting', 2) },
+  'three taps': { said: ['update confirmed'], then: all(askIs('yes'), m => assert.equal(st(m).clockFace.on, false)) },
+  'a hard knock': { said: [], then: askIs('waiting') },
+  'a nudge': { said: [], then: untouched },
+  'a tilt': { said: [], then: untouched },
+  'a tip toward you': { said: [], then: untouched },
+  'a tip away': { said: [], then: untouched },
+  'a slide': { said: [], then: untouched },
+  'a short shake': { said: [], then: untouched },
+  'a long shake': { said: [], then: untouched },
+  'a spin': { said: [], then: untouched },
+  'a twist': { said: [], then: untouched },
+  's <mood>': { said: [/^ok mode=direct target=working /], then: all(askIs('waiting'), targetIs('working')) },
+  's demo': { said: [/^ok mode=demo /], then: askIs('waiting') },
+  'e <act>': { said: [/^ok mode=direct /], then: askIs('waiting') },
+  'C': { said: [/^ok clock=on /], then: askIs('waiting') },
+  'C <look>': { said: [/^ok clock=off look=a /], then: askIs('waiting') },
+  'C idle <minutes>': { said: [/^ok clock=off look=c idle=5 /], then: askIs('waiting') },
+  'nap (the bridge asks for night)': { said: [/^ok mode=direct target=night /], then: all(askIs('waiting'), targetIs('night')) },
+  "h (the bridge's heartbeat)": { said: [], then: askIs('waiting') },
+  'the bridge silent for a minute': { said: ['update refused: no three taps on the glass within 30 s'], then: m => { assert.equal(st(m).ask.state, 'no'); assert.equal(st(m).offline, true); } },
+};
+STATES[ASKING] = m => { heard(m); m.run(2000); m.b.onAsk(); m.run(100); };
+COLUMNS.push(ASKING);
+for (const r of ROWS) {
+  assert.ok(ASK_CELLS[r.name], `a cell for ${r.name} while a new program asks`);
+  r.cells[ASKING] = ASK_CELLS[r.name];
+}
+
 // ---------- one test a cell ----------
 for (const r of ROWS) describe(r.name, () => {
   for (const col of COLUMNS) {

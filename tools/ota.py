@@ -7,10 +7,14 @@
 
 It asks the board for SHA-256 hashes of what it's running (GET /info), compares them with the
 local files, and POSTs the ones that differ; the board checks each upload's hash, shows a progress
-bar, and restarts. Uses the pairing token and host from ~/.desk-buddy/config.json (written by
+bar, and restarts. A new program needs a yes on the glass first: the board shows the question, and
+three taps on it within 30 s say yes (POST /update/ask); without them it refuses and nothing changes.
+Sage's drawings need no yes. Uses the pairing token and host from ~/.desk-buddy/config.json (written by
 tools/wifi_setup.py). A cable is only needed for a new partition layout or recovery: tools/flash.sh.
 """
 import argparse, hashlib, json, os, socket, subprocess, sys, time, urllib.error, urllib.request
+
+ASK_WAIT = 30                       # seconds the board waits for the three taps (firmware/src/main.cpp, ASK_MS)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "firmware", ".pio", "build", "buddy", "firmware.bin")
@@ -54,6 +58,35 @@ def wait_back(ip, token, secs=60):
     sys.exit("It didn't come back on Wi-Fi within a minute. Check the glass; a cable flash (tools/flash.sh) can recover it.")
 
 
+def confirm(ip, token):
+    """The yes on the glass for a new program: the board shows the question, and three taps on it say yes. Exits with
+    the board's reason when it says no."""
+    st, body = request(ip, token, "/update/ask", data=b"")
+    if st != 202:
+        sys.exit(f"The board did not ask for the yes ({st}): {body.strip()}")
+    print(f"Confirm on the device: tap the glass three times (within {ASK_WAIT} s).", flush=True)
+    said, end = None, time.time() + ASK_WAIT + 15
+    while time.time() < end:
+        time.sleep(0.5)
+        try:
+            st, body = request(ip, token, "/update/ask", timeout=5)
+        except (OSError, urllib.error.URLError):
+            continue
+        state = json.loads(body) if st == 200 else {}
+        if state.get("state") == "yes":
+            print("  confirmed on the device", flush=True)
+            return
+        if state.get("state") == "no":
+            sys.exit(f"The board refused the new program: {state.get('why', 'no reason given')}. Nothing was changed.")
+        if state.get("state") != "waiting":
+            sys.exit(f"The question went away ({body.strip()}). Nothing was changed.")
+        left = state.get("left")
+        if left is not None and left % 5 == 0 and left != said:
+            said = left
+            print(f"  waiting for three taps: {left} s left", flush=True)
+    sys.exit("The board never answered the question. Nothing was changed.")
+
+
 def send(ip, token, kind, path, extra):
     data = open(path, "rb").read()
     mb = len(data) / 1e6
@@ -61,6 +94,8 @@ def send(ip, token, kind, path, extra):
     t = time.time()
     st, body = request(ip, token, f"/update/{kind}", data=data, timeout=600,
                        headers={"Content-Type": "application/octet-stream", "X-Sage-Size": str(len(data)), **extra})
+    if st == 403:
+        sys.exit(f"The board refused the {'new program' if kind == 'app' else kind}: {body.strip().removeprefix('err ')}. Nothing was changed.")
     if st != 200:
         sys.exit(f"{kind} update failed ({st}): {body.strip()}")
     print(f"  done in {time.time() - t:.0f} s ({mb * 8 / max(time.time() - t, 0.1):.1f} Mbit/s); it's restarting", flush=True)
@@ -113,9 +148,15 @@ def main():
         else:
             print("program: already up to date")
 
-    for i, (kind, path, extra) in enumerate(todo):
+    running = have                                        # what the board said last: after a restart, the one it runs now
+    for kind, path, extra in todo:
+        if kind == "app":
+            if running.get("confirm"):
+                confirm(ip, token)
+            else:
+                print("  (its program is older than the yes on the glass, so it takes this one without asking)", flush=True)
         send(ip, token, kind, path, extra)
-        back = wait_back(ip, token)
+        back = running = wait_back(ip, token)
         print(f"  back: running {back.get('running')}, drawings {'ok' if back.get('art_ok') else 'MISSING/BAD'}")
     if todo:
         print("The board is up to date.")

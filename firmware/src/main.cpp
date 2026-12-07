@@ -29,6 +29,8 @@
 // "C" cuts an act short). A double tap or a shake (short or long) takes either clock away, the same way back, and a
 // shake does nothing else then; the knocks that took it away never count toward three. What was owed while the clock
 // showed comes when Sage is back: the hello for the bridge's return, and an act that took a screen saver away.
+// While a new program asks on the glass (POST /update/ask), three taps by hand say yes to it instead, and nothing else
+// from a hand is answered or told (askHands).
 // When the time changes while it shows, only the places that change move, made of the same glyphs (sheet 27): each
 // minute as particles, rain or decode, never the same way twice running; on the hour the particles at their biggest,
 // from the colon out; at night (the green ink) the rain, slower and softer.
@@ -98,11 +100,18 @@
 // network client. It also sets its clock from the internet, so it sleeps at night on its own.
 //
 // Updates over Wi-Fi (tools/ota.py does all this): a small web server on port 80, every request
-// carrying the pairing token in X-Sage-Token.
+// carrying the pairing token in X-Sage-Token (compared in constant time).
 //   GET  /info?app_len=N&art_len=M   SHA-256 of the first N bytes of the running program and the
-//                                    first M bytes of the art, so the uploader sends only what changed
+//                                    first M bytes of the art, so the uploader sends only what changed;
+//                                    "confirm": true says a new program needs the yes on the glass
+//   POST /update/ask                 asks for that yes: the glass shows the question (ask.h) for 30 s, and
+//                                    three taps by hand say yes; nothing over the network can ("X" is refused
+//                                    while it shows, and knocks given by "X" never count)
+//   GET  /update/ask                 where the question is: {"state": "none" | "waiting" | "yes" | "no",
+//                                    "left": seconds, "why": the reason for a no}
 //   POST /update/app                 new firmware.bin (application/octet-stream, X-Sage-MD5 checked),
-//                                    written to the other program slot, then restart into it
+//                                    written to the other program slot, then restart into it; refused (403)
+//                                    without a yes given in the last minute, which it spends
 //   POST /update/art                 new sage.bin (X-Sage-Sha256 checked) into the art partition, then restart
 //   POST /clip                       an extra animation: a small file in sage.bin's layout holding only events
 //                                    (X-Sage-Name names it, X-Sage-Size is its length). It is kept in RAM until
@@ -140,6 +149,7 @@
 #include "antenna.h"
 #include "motion.h"
 #include "clock.h"
+#include "ask.h"
 
 constexpr int PIN_SCLK = 40, PIN_MOSI = 41, PIN_DC = 38, PIN_CS = 39, PIN_RST = 42, PIN_BL = 20;
 constexpr bool PRISM_MIRROR = true;  // rotations 4–7 are mirrored for the prism
@@ -659,21 +669,25 @@ static volatile uint32_t turnMs = 0; static volatile uint8_t turnFlags = 0;   //
 static volatile float shakeSecs = 0, movedPeak = 0, spunTurns = 0, twistDeg = 0;
 // The run of knocks, kept by the motion task (or by the loop with no motion sensor). A knock at t: in the run (each 100
 // to 700 ms after the last: the second is a double tap, the third a triple), and a tap unless under 600 ms after one
-// (one tap's ringing) or the third (the clock's, never a tap of its own).
+// (one tap's ringing) or the third (the clock's, never a tap of its own). A run with a knock given by "X" in it is
+// marked, so its triple never says yes to a new program: only a hand on the glass does.
 static uint32_t lastTap = 0, lastKnock = 0; static int knocks = 0;
-static void knock(uint32_t t) {
+static bool runGiven = false; static volatile bool tripleGiven = false;
+static void knock(uint32_t t, bool given = false) {
   bool third = false;
   if (!lastKnock || t - lastKnock >= KNOCK_MIN_MS) {
-    knocks = lastKnock && t - lastKnock <= KNOCK_GAP_MS ? knocks + 1 : 1;
+    bool inRun = lastKnock && t - lastKnock <= KNOCK_GAP_MS;
+    knocks = inRun ? knocks + 1 : 1;
+    runGiven = (inRun && runGiven) || given;
     lastKnock = t;
     if (knocks == 2) doublePending = true;
-    if (knocks == 3) { triplePending = true; third = true; }
+    if (knocks == 3) { tripleGiven = runGiven; triplePending = true; third = true; }
   }
   if (!third && t - lastTap > 600) { lastTap = t; tapCount++; tapPending = true; }
 }
 // asked of the run from the loop: started over (the knocks that took the clock away), or knocks given by "X 2" or "X 3"
 static void knocksOver() { if (imuAddr) knocksReset = true; else { knocks = 0; lastKnock = 0; } }
-static void knocksGiven(int n) { if (imuAddr) knocksAsked = n; else for (int i = 0; i < n; i++) knock(millis() + i * KNOCK_MIN_MS); }
+static void knocksGiven(int n) { if (imuAddr) knocksAsked = n; else for (int i = 0; i < n; i++) knock(millis() + i * KNOCK_MIN_MS, true); }
 static void imuTask(void*) {
   float avg = 1.f; uint32_t peakAt = 0, lastT = micros(), lastInstant = 0;
   for (;;) {
@@ -703,7 +717,7 @@ static void imuTask(void*) {
       // wait); a knock motion.h finds once its jolt has settled (short, the cube standing as it stood, however hard it
       // rattled) that the rule refused is a knock all the same, from when it began
       if (knocksReset) { knocksReset = false; knocks = 0; lastKnock = 0; }   // the knocks that took the clock away
-      if (knocksAsked) { int n = knocksAsked; knocksAsked = 0; for (int i = 0; i < n; i++) knock(now + i * KNOCK_MIN_MS); }
+      if (knocksAsked) { int n = knocksAsked; knocksAsked = 0; for (int i = 0; i < n; i++) knock(now + i * KNOCK_MIN_MS, true); }
       if (jolt > tapThreshold && !mo.shaking && mo.calm) { lastInstant = now; knock(now); }
       if (mo.knockPending) { mo.knockPending = false; if (!lastInstant || int32_t(lastInstant - (mo.knockAt - 20)) < 0) knock(mo.knockAt); }
       if (mo.joltPending) {
@@ -721,6 +735,14 @@ static String wifiSsid, netToken, tzRule;     // from flash (Preferences "sage")
 static bool wifiStarted = false, mdnsUp = false, netAuthed = false;
 static WiFiServer server(NET_PORT);
 static WiFiClient net;
+// The pairing token, compared in constant time for its length (no early exit at the first byte that differs). The
+// length is not secret: the setup makes every token the same length.
+static bool tokenIs(const String& given) {
+  if (netToken.length() < 8 || given.length() != netToken.length()) return false;
+  uint8_t d = 0;
+  for (unsigned i = 0; i < given.length(); i++) d |= uint8_t(given[i] ^ netToken[i]);
+  return d == 0;
+}
 static void say(const char* fmt, ...) {
   char b[256]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
   Serial.println(b);
@@ -1015,6 +1037,56 @@ static void drawOverlay(uint32_t now) {
   }
 }
 
+// ---------- a new program, only with a yes on the glass ----------
+// POST /update/ask puts the question on the glass (ask.h) for ASK_MS: three taps by hand say yes, and POST /update/app
+// then takes one program within ARMED_MS. While the question shows it covers the glass: the player goes on underneath,
+// and no tap, move, shake, spin or twist is answered or told. A token alone, stolen off the network, cannot replace the
+// program: someone has to be at the desk.
+enum Ask : uint8_t { ASK_NONE, ASK_WAITING, ASK_YES, ASK_NO };
+constexpr uint32_t ASK_MS = 30000, ARMED_MS = 60000;
+static Ask askNow = ASK_NONE;
+static uint32_t askAt = 0;                       // when the question was put, or the yes given
+static String askWhy;                            // why the last question ended in a no
+static bool asking() { return askNow == ASK_WAITING || askNow == ASK_YES; }   // the question, or its yes, on the glass
+static void askStart() {
+  askNow = ASK_WAITING; askAt = millis(); askWhy = "";
+  knocksOver();                                  // taps from before the question never count toward its three
+  say("update asked: tap the glass three times within 30 s");
+}
+static void askEnd(const char* why) {
+  askNow = ASK_NO; askWhy = why; lastFrame = -1;
+  say("update refused: %s", why);
+}
+// each pass of the loop: the question runs out, or the yes does
+static void askStep(uint32_t now) {
+  if (askNow == ASK_WAITING && now - askAt >= ASK_MS) askEnd("no three taps on the glass within 30 s");
+  else if (askNow == ASK_YES && now - askAt >= ARMED_MS) askEnd("the yes was given, but no program came within a minute");
+}
+// the taps of the run under way, for the rings (none once the run has lapsed)
+static int askTaps(uint32_t now) { uint32_t k = lastKnock; return k && int32_t(now - k) <= int32_t(KNOCK_GAP_MS) ? min(knocks, 3) : 0; }
+static int askLeft(uint32_t now) { return askNow == ASK_WAITING ? int((uint64_t(ASK_MS - min(now - askAt, ASK_MS)) * ask::STEPS + ASK_MS - 1) / ASK_MS) : 0; }
+// what the question shows, as a number that changes whenever the drawing does (never a frame of the art's or the clock's)
+static int askKey(uint32_t now) { return 0x20000000 | (askNow == ASK_YES ? 1 << 12 : 0) | askTaps(now) << 8 | askLeft(now); }
+static bool canvasReady = false;
+static void drawAsk(uint32_t now) {
+  static uint8_t buf[ask::MAX];
+  if (!canvasReady) return;
+  int n = ask::screen(buf, askTaps(now), askLeft(now), askNow == ASK_YES);
+  cv.rowLo = 0; cv.rowHi = vec::H; cv.play(buf, n);
+  cv.anchored = false;
+}
+// While the question shows: three taps by hand say yes; nothing else from a hand is answered or told. The jolt and
+// turn reports (M 1) still go out.
+static void reportMotion();
+static void askHands() {
+  if (triplePending) {
+    triplePending = false;
+    if (askNow == ASK_WAITING && !tripleGiven) { askNow = ASK_YES; askAt = millis(); lastFrame = -1; say("update confirmed"); }
+  }
+  tapPending = doublePending = twistPending = shakePending = spunPending = movedPending = false;
+  reportMotion();
+}
+
 // ---------- serial ----------
 static float slowestDraw = 0;         // the longest any frame took to draw since the last report, in ms
 static bool frameLog = false;          // "D 1": report every frame's draw time
@@ -1049,7 +1121,7 @@ static void wifiReport();
 static void handleLine(String ln, bool fromNet = false) {
   ln.trim(); if (!ln.length()) return;
   if (fromNet && !netAuthed) {                 // a network client must pair first
-    if (netToken.length() >= 8 && ln == "k " + netToken) { netAuthed = true; net.println("ok paired"); heardFromHost(); }
+    if (ln.startsWith("k ") && tokenIs(ln.substring(2))) { netAuthed = true; net.println("ok paired"); heardFromHost(); }
     else { net.println("err pairing"); net.stop(); }
     return;
   }
@@ -1122,6 +1194,7 @@ static void handleLine(String ln, bool fromNet = false) {
     return;
   }
   if (cmd == 'X') {                                // as if the glass were tapped (for testing)
+    if (asking()) { say("err a new program is asking: only a hand on the glass answers it"); return; }
     int n = arg.toInt();
     if (n == 2 || n == 3) knocksGiven(n); else tapPending = true;
     return;
@@ -1204,7 +1277,7 @@ static void pollNet() {
 // ---------- updates over Wi-Fi ----------
 static WebServer web(80);
 static uint32_t restartAt = 0;
-static bool webAuthed() { return netToken.length() >= 8 && web.header("X-Sage-Token") == netToken; }
+static bool webAuthed() { return tokenIs(web.header("X-Sage-Token")); }
 static String hex(const uint8_t* b, int n) { static const char* H = "0123456789abcdef"; String s; for (int i = 0; i < n; i++) { s += H[b[i] >> 4]; s += H[b[i] & 15]; } return s; }
 // SHA-256 of the first len bytes of a partition (len 0 = nothing to compare: empty string)
 static String partSha(const esp_partition_t* part, size_t len) {
@@ -1237,20 +1310,24 @@ static void onInfo() {
   j += ",\"art_ok\":" + String(A.ok ? "true" : "false");
   j += ",\"art_room\":" + String(artPart ? artPart->size : 0);
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
-  j += ",\"app_room\":" + String(next ? next->size : 0) + "}\n";
+  j += ",\"app_room\":" + String(next ? next->size : 0) + ",\"confirm\":true}\n";
   web.send(200, "application/json", j);
 }
 // shared by both uploads: the streaming state of the one in progress
-static bool upOk = false; static String upErr; static size_t upSize = 0, upErased = 0;
+static bool upOk = false, upTook = false; static String upErr; static size_t upSize = 0, upErased = 0;
 static mbedtls_sha256_context upSha;
 static void upFail(const String& e) { if (upOk) { upOk = false; upErr = e; Serial.printf("update failed: %s\n", e.c_str()); } }
 static void onAppData() {
   HTTPRaw& r = web.raw();
   if (r.status == RAW_START) {
-    upOk = webAuthed(); upErr = upOk ? "" : "pairing token needed";
+    upOk = webAuthed(); upErr = upOk ? "" : "pairing token needed"; upTook = false;
     if (!upOk) return;
+    if (askNow != ASK_YES || millis() - askAt >= ARMED_MS) {
+      upOk = false; upErr = "not confirmed on the device: ask with POST /update/ask, then tap the glass three times"; return;
+    }
+    askNow = ASK_NONE;                             // the yes is spent on this program
     upSize = web.header("X-Sage-Size").toInt();
-    A.ok = false; progress("updating program", 0, upSize);
+    A.ok = false; upTook = true; progress("updating program", 0, upSize);
     if (!Update.begin(upSize ? upSize : UPDATE_SIZE_UNKNOWN)) return upFail(String("begin: ") + Update.errorString());
     if (web.header("X-Sage-MD5").length() == 32) Update.setMD5(web.header("X-Sage-MD5").c_str());
   } else if (r.status == RAW_WRITE && upOk) {
@@ -1263,11 +1340,11 @@ static void onAppData() {
 static void onArtData() {
   HTTPRaw& r = web.raw();
   if (r.status == RAW_START) {
-    upOk = webAuthed(); upErr = upOk ? "" : "pairing token needed";
+    upOk = webAuthed(); upErr = upOk ? "" : "pairing token needed"; upTook = false;
     if (!upOk) return;
     upSize = web.header("X-Sage-Size").toInt(); upErased = 0;
     if (!artPart || !upSize || upSize > artPart->size) return upFail("art missing size or too big for the partition");
-    A.ok = false; progress("updating drawings", 0, upSize);
+    A.ok = false; upTook = true; progress("updating drawings", 0, upSize);
     mbedtls_sha256_init(&upSha); mbedtls_sha256_starts(&upSha, 0);
   } else if (r.status == RAW_WRITE && upOk) {
     size_t at = r.totalSize - r.currentSize;
@@ -1290,9 +1367,26 @@ static void onArtData() {
 static void onUpdateDone() {
   if (upOk) { web.send(200, "text/plain", "ok, restarting\n"); Serial.println("update ok, restarting"); restartAt = millis() + 500; }
   else {
-    web.send(upErr == "pairing token needed" ? 401 : 500, "text/plain", "err " + upErr + "\n");
-    if (upErr != "pairing token needed") restartAt = millis() + 500;   // the screen was taken over: start clean
+    bool refused = !upTook;                        // turned away before anything was written: nothing changed
+    web.send(upErr == "pairing token needed" ? 401 : refused ? 403 : 500, "text/plain", "err " + upErr + "\n");
+    if (refused) Serial.printf("update refused: %s\n", upErr.c_str());
+    else restartAt = millis() + 500;               // the screen was taken over: start clean
   }
+}
+// POST /update/ask: the question on the glass; GET /update/ask: where it is
+static void onAsk() {
+  if (!webAuthed()) return web.send(401, "text/plain", "pairing token needed\n");
+  askStart();
+  web.send(202, "text/plain", "ok, tap the glass three times within 30 s\n");
+}
+static void onAskState() {
+  if (!webAuthed()) return web.send(401, "text/plain", "pairing token needed\n");
+  uint32_t now = millis(), gone = now - askAt;
+  static const char* NAME[] = {"none", "waiting", "yes", "no"};
+  uint32_t left = askNow == ASK_WAITING ? (ASK_MS - min(gone, ASK_MS)) / 1000 : askNow == ASK_YES ? (ARMED_MS - min(gone, ARMED_MS)) / 1000 : 0;
+  String j = String("{\"state\":\"") + NAME[askNow] + "\",\"left\":" + String(left);
+  if (askNow == ASK_NO) j += ",\"why\":\"" + askWhy + "\"";
+  web.send(200, "application/json", j + "}\n");
 }
 static bool clipBusy(int si) {
   for (int s : {curSeq, pendingEvent, pendingThen, follow}) if (s >= 0 && A.src[s] == si) return true;
@@ -1371,12 +1465,19 @@ static void webBegin() {
   static const char* keep[] = {"X-Sage-Token", "X-Sage-Size", "X-Sage-MD5", "X-Sage-Sha256", "X-Sage-Name", "X-Sage-Tap"};
   web.collectHeaders(keep, 6);
   web.on("/info", HTTP_GET, onInfo);
+  web.on("/update/ask", HTTP_POST, onAsk);
+  web.on("/update/ask", HTTP_GET, onAskState);
   web.on("/update/app", HTTP_POST, onUpdateDone, onAppData);
   web.on("/update/art", HTTP_POST, onUpdateDone, onArtData);
   web.on("/clip", HTTP_POST, onClipDone, onClipData);
   web.begin();
 }
 
+static void noArtScreen();
+static void startImu() {
+  if (imuInit()) { xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 2, nullptr, 0); Serial.println("imu ready"); }
+  else Serial.println("imu not found");
+}
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_BL, OUTPUT); analogWrite(PIN_BL, BL_DAY);
@@ -1385,11 +1486,12 @@ void setup() {
   if (!fb.createSprite(240, 240)) { fb.setPsram(true); fb.createSprite(240, 240); }
   cv.fb = (uint16_t*)fb.getBuffer(); cv.recolour = recolour8;
   win.buf = (uint8_t*)heap_caps_calloc(packed::WINDOW + packed::SLACK, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); win.dec = &inflater;
-  if (!allocCanvas() || !win.buf || !mapArt() || !parseArt(art, artSize, 0)) {
+  canvasReady = allocCanvas();
+  if (!canvasReady || !win.buf || !mapArt() || !parseArt(art, artSize, 0)) {
     A.ok = false;
     Serial.println("err art missing or bad (send it: tools/ota.py --art)");
-    tft.setTextColor(lgfx::color565(255, 241, 220)); tft.setTextDatum(middle_center);
-    tft.drawString("no drawings yet", 120, 104); tft.drawString("tools/ota.py --art", 120, 124);
+    noArtScreen();
+    startImu();                                    // taps, so a new program can still be said yes to
     wifiBegin();                                   // still reachable, so the art can be sent
     return;
   }
@@ -1404,19 +1506,28 @@ void setup() {
   Serial.printf("sage ready: %u moods, %u sequences, %u frames\n", A.nMoods, A.nSeqs, A.nFrames);
   Serial.printf("clock: %d of the rain's %d glyphs in the art\n", face ? face->found : 0, clockcells::RAIN);
   randomSeed(esp_random());
-  if (imuInit()) { xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 2, nullptr, 0); Serial.println("imu ready"); }
-  else Serial.println("imu not found");
+  startImu();
   curMood = target = 0; startSeq(A.loopOf[0]); loopSince = millis();
   playEvent("glyph_form");                         // out of the rain, if the art has it
   wifiBegin();
 }
 
-void loop() {
-  pollSerial();
-  pollNet();
-  if (wifiStarted) web.handleClient();
-  if (restartAt && millis() > restartAt) ESP.restart();
-  if (!A.ok) { delay(20); return; }
+// the jolt and turn reports, with "M 1"
+static void reportMotion() {
+  if (joltPending) {
+    joltPending = false;
+    static const char* AS[] = {"ignored", "tap", "move"};
+    if (turnLog) say("jolt g=%.2f ms=%lu tilt=%.0f turn=%.0f as=%s", (float)joltPeak, (unsigned long)joltMs, (float)joltTilt, (float)joltTurn, AS[joltAs % 3]);
+  }
+  if (turnPending) {
+    turnPending = false;
+    uint8_t fl = turnFlags;
+    if (turnLog) say("turn out=%.0f net=%.0f all=%.0f ms=%lu peak=%.0f moved=%.2f shook=%d spun=%d twist=%d", (float)turnOut, (float)turnNet, (float)turnAll,
+                     (unsigned long)turnMs, (float)turnPeak, (float)turnMoved, (fl >> 2) & 1, (fl >> 1) & 1, fl & 1);
+  }
+}
+// What a hand did, answered as Sage or the clock answers it (the question of a new program takes it instead: askHands)
+static void hands() {
   if (tapPending) {
     tapPending = false;
     if (!clockOn()) {                              // the clock takes no taps: none is answered, none told
@@ -1442,17 +1553,7 @@ void loop() {
       clockWant = true; clockByHand = true; idleSince = millis(); idleFidgets = 0; say("clock on");
     }
   }
-  if (joltPending) {
-    joltPending = false;
-    static const char* AS[] = {"ignored", "tap", "move"};
-    if (turnLog) say("jolt g=%.2f ms=%lu tilt=%.0f turn=%.0f as=%s", (float)joltPeak, (unsigned long)joltMs, (float)joltTilt, (float)joltTurn, AS[joltAs % 3]);
-  }
-  if (turnPending) {
-    turnPending = false;
-    uint8_t fl = turnFlags;
-    if (turnLog) say("turn out=%.0f net=%.0f all=%.0f ms=%lu peak=%.0f moved=%.2f shook=%d spun=%d twist=%d", (float)turnOut, (float)turnNet, (float)turnAll,
-                     (unsigned long)turnMs, (float)turnPeak, (float)turnMoved, (fl >> 2) & 1, (fl >> 1) & 1, fl & 1);
-  }
+  reportMotion();
   if (twistPending) {
     twistPending = false;
     say("twist %.0f", (float)twistDeg);            // twisted a quarter out and back and let go: the clock's knob
@@ -1489,6 +1590,31 @@ void loop() {
       if (was) playEvent(g < 0.3f ? "cam_wake" : g < 0.7f ? "tap_dizzy" : "sulk");
     }
   }
+}
+
+// No drawings, or none it can read: only the question of a new program shows, over the screen that says so
+static void noArtScreen() {
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextColor(lgfx::color565(255, 241, 220)); tft.setTextDatum(middle_center);
+  tft.drawString("no drawings yet", 120, 104); tft.drawString("tools/ota.py --art", 120, 124);
+}
+static void noArtLoop(uint32_t now) {
+  static int shownKey = 0;
+  askHands();
+  int key = asking() ? askKey(now) : 0;
+  if (key == shownKey || (key && !canvasReady)) return;
+  if (key) { drawAsk(now); fb.pushSprite(0, 0); } else noArtScreen();
+  shownKey = key;
+}
+
+void loop() {
+  pollSerial();
+  pollNet();
+  if (wifiStarted) web.handleClient();
+  if (restartAt && millis() > restartAt) ESP.restart();
+  askStep(millis());
+  if (!A.ok) { noArtLoop(millis()); delay(20); return; }
+  if (asking()) askHands(); else hands();
   uint32_t now = millis();                         // read after the tap: an act started this pass must not look old
   runDemo(now);
   runOffline(now);
@@ -1513,8 +1639,9 @@ void loop() {
   static uint32_t lastOverlayTick = 0;
   static int lastAntenna = -1;
   uint32_t overlayTick = now / 100;              // corner extras animate at ~10 fps
-  bool ov = overlayVisible();
-  int ant = antennaStep(now);                    // its antenna at 24 steps a second while a ring goes out
+  bool asked = asking();                         // the question of a new program covers everything else
+  bool ov = !asked && overlayVisible();
+  int ant = asked ? -1 : antennaStep(now);       // its antenna at 24 steps a second while a ring goes out
   // While its body answers a tilt or a push it shows its balance (sheet 20) instead of what plays, which goes on
   // underneath; it rolls by the whole picture moving sideways.
   static bool balancing = false; static uint32_t settledAt = 0;
@@ -1534,18 +1661,19 @@ void loop() {
   int frame = (src << 16) | idx;
   bool clockShown = clockCovers();
   if (clockShown) { int8_t chars[4]; bool colon; frame = clockNow(now, chars, colon); }
+  if (asked) frame = askKey(now);
   static int drawnShift = 0;
-  int shift = clockOn() || fabsf(sl) < 2 ? 0 : int(lroundf(sl));
+  int shift = asked || clockOn() || fabsf(sl) < 2 ? 0 : int(lroundf(sl));
   if (frame != lastFrame || ant != lastAntenna || (ov && overlayTick != lastOverlayTick) || shift != drawnShift) {
     drawnShift = shift;
     lastOverlayTick = overlayTick;
     uint32_t began = micros();
-    if (clockShown) drawClock(now); else drawFrame(src, idx);
+    if (asked) drawAsk(now); else if (clockShown) drawClock(now); else drawFrame(src, idx);
     if (shift) { rollPicture(shift); cv.anchorX += shift * 16; }
     drawAntenna(ant);
     uint32_t took = micros() - began;
     slowestDraw = max(slowestDraw, took / 1000.f);
-    if (frameLog) Serial.printf("fd %s %u %lu\n", clockShown ? "clock" : A.name[curSeq].c_str(), clockShown ? unsigned(clockTick(now)) : unsigned(idx), (unsigned long)took);
+    if (frameLog) Serial.printf("fd %s %u %lu\n", asked ? "ask" : clockShown ? "clock" : A.name[curSeq].c_str(), asked ? unsigned(askLeft(now)) : clockShown ? unsigned(clockTick(now)) : unsigned(idx), (unsigned long)took);
     if (ov) drawOverlay(now);
     fb.pushSprite(0, 0);
     lastFrame = frame; lastAntenna = ant;
