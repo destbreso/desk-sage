@@ -121,6 +121,9 @@ fi
 # a local signing certificate (LOCAL_SIGNING_DIR, holding signing.keychain-db, its password and the certificate's
 # name in "identity"), every build keeps the permission; otherwise it's an ad hoc signature, which changes with
 # every build, so the app is only rebuilt when the program changed (and you re-allow it in Accessibility).
+# Either way it is signed with the hardened runtime: it holds Accessibility, and without it anything able to edit its
+# login item could load a library into it (DYLD_INSERT_LIBRARIES) and act with that permission. (The first install
+# with it changes an ad hoc signature once: re-allow Desk Sage in Accessibility then.)
 WAPP="$RT/Watcher/Desk Sage.app"
 WBIN="$WAPP/Contents/MacOS/desk-sage-watch"
 mkdir -p "$WAPP/Contents/MacOS"
@@ -146,18 +149,35 @@ SIGNING="${LOCAL_SIGNING_DIR:-}"
 if [ -n "$SIGNING" ] && [ -f "$SIGNING/signing.keychain-db" ] && [ -f "$SIGNING/password" ] && [ -f "$SIGNING/identity" ]; then
   mv "$NEW" "$WBIN"
   KC="$SIGNING/signing.keychain-db"
-  security unlock-keychain -p "$(cat "$SIGNING/password")" "$KC"
+  # unlocked through the Security framework, the password read from its file: never on a command line, where any
+  # process could read it while the command runs
+  "$RT/venv/bin/python" -I - "$KC" "$SIGNING/password" <<'PY'
+import ctypes, sys
+keychain, password_file = sys.argv[1], sys.argv[2]
+sec = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+sec.SecKeychainOpen.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+sec.SecKeychainOpen.restype = ctypes.c_int32
+sec.SecKeychainUnlock.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_bool]
+sec.SecKeychainUnlock.restype = ctypes.c_int32
+with open(password_file, "rb") as f:
+    password = f.read().rstrip(b"\n")
+kc = ctypes.c_void_p()
+status = sec.SecKeychainOpen(keychain.encode(), ctypes.byref(kc))
+if status == 0:
+    status = sec.SecKeychainUnlock(kc, len(password), password, True)
+sys.exit(f"could not unlock {keychain} (OSStatus {status})" if status else 0)
+PY
   ID="$(security find-certificate -c "$(cat "$SIGNING/identity")" -Z "$KC" | awk '/SHA-1/ {print $NF}')"
   # codesign only finds an identity in a keychain on the search list: add it just while signing
   OLD_LIST=()
   while IFS= read -r k; do OLD_LIST+=("$k"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
   security list-keychains -d user -s "${OLD_LIST[@]}" "$KC"
-  SIGNED=0; codesign --force --sign "$ID" --identifier "$WLABEL" "$WAPP" && SIGNED=1
+  SIGNED=0; codesign --force --options runtime --sign "$ID" --identifier "$WLABEL" "$WAPP" && SIGNED=1
   security list-keychains -d user -s "${OLD_LIST[@]}"
   [ "$SIGNED" = 1 ] || { echo "signing the app watcher failed"; exit 1; }
 elif [ "$CHANGED" = 1 ]; then
   mv "$NEW" "$WBIN"
-  codesign --force --sign - --identifier "$WLABEL" "$WAPP"
+  codesign --force --options runtime --sign - --identifier "$WLABEL" "$WAPP"
 else
   rm -f "$NEW"
 fi
