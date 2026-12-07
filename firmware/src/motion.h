@@ -31,13 +31,14 @@ constexpr uint32_t JOLT_QUIET_MS = 100, KNOCK_MS = 150;
 constexpr float KNOCK_TILT = 4, KNOCK_TURN = 5;
 // A knock is a tap only on a cube that stood still before it. A hand holding the cube jolts it as briefly, leaving it
 // as it stood (held by its base and tipped slowly, the board took six jolts for taps and three of them for the clock),
-// but a hand is seldom still for long: so a knock counts only after REST_MS at rest (up within REST_TILT degrees of
-// where it settled, nothing over the stir level, its body not balancing; knocks since it settled forgiven, and what
-// they did to its body). A knock's own rise, stirring the cube a sample or two before it is over 0.1 g, is no stirring
-// before it: LEAD_MS. It is decided the moment the knock lands (the author chose taps at once): a hand held perfectly
-// still for REST_MS and then knocked sharply counts. How long the cube stirs after the knock is measured and told, and
-// decides nothing.
-constexpr uint32_t REST_MS = 400, LEAD_MS = 10;
+// but a hand is seldom still for long: so the first knock of a run counts only after REST_MS at rest (up within
+// REST_TILT degrees of where it settled, nothing over the stir level, its body not balancing; the run's own knocks, and
+// what they did to its body, forgiven). A hand rocking the cube on the board held it still for 1131 ms between moves,
+// and the knock that came then was a tap, so REST_MS is longer than a hand's pause. A knock's own rise, stirring the
+// cube a sample or two before it is over 0.1 g, is no stirring before it: LEAD_MS. It is decided the moment the knock
+// lands (the author chose taps at once): a hand held perfectly still for REST_MS and then knocked sharply counts. How
+// long the cube stirs after the knock is measured and told, and decides nothing.
+constexpr uint32_t REST_MS = 1500, LEAD_MS = 10;
 constexpr float REST_COS = 0.9998477f;                       // cos(1 degree): REST_TILT
 // its body balancing, as main.cpp draws it: lean or pitch, how fast they swing, its roll, its turn and how fast
 constexpr float POISE_DEG = 2, POISE_DPS = 40, POISE_PX = 3, POISE_TURN = 4, POISE_TURN_DPS = 60;

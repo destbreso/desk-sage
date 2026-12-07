@@ -550,7 +550,7 @@ describe('a cube moved in a hand makes no tap (the author held it by its base an
     assert.ok(!seen.some(l => / as=tap$/.test(l)), seen.join(' | '));
   });
 
-  test('the risk taken for taps at once: held perfectly still 400 ms and knocked sharply, it is a tap, though the hand stirs after it', () => {
+  test('the risk taken for taps at once: held perfectly still 1.5 s and knocked sharply, it is a tap, though the hand stirs after it', () => {
     const m = make();
     m.cmd('h 43200'); m.cmd('M 1'); m.run(1000); m.said.length = 0; m.at.length = 0;
     const t0 = m.clock.t + 20, knock = knockShape(1.33, 30);
@@ -561,6 +561,45 @@ describe('a cube moved in a hand makes no tap (the author held it by its base an
     assert.ok(m.at[m.said.indexOf('tap')] - t0 <= 8, 'at once');
     const [, ring] = jolts(m)[0].match(/ ring=(\d+) as=tap$/) || [];
     assert.ok(ring >= 50, jolts(m)[0]);
+  });
+
+  // the board's (a hand rocking it for 14 s): `jolt g=0.18 ms=38 tilt=0 turn=1 rest=1131 ring=2 as=tap`, at its threshold
+  const rockThenKnock = (m, rest) => {
+    m.cmd('T 0.15'); m.cmd('M 1');
+    m.hand.grab('tilt', m.clock.t); m.run(1500);
+    tip(m, 8, 1000);
+    for (let k = 0; k < 4; k++) { tip(m, 4, 500); tip(m, 10, 500); }
+    tip(m, 0, 500);                                         // through level, where its body can settle
+    const held = m.hand.reading(m.clock.t).slice(0, 3), g = Math.hypot(...held);
+    const knock = knockShape(0.18, 38);
+    let t0 = Infinity;                                      // held perfectly still, then knocked along gravity
+    m.b.feel = ms => { const k = knock(ms - t0); return [...held.map(v => v * (1 + k / g)), 0, 0, 0]; };
+    m.said.length = 0; m.at.length = 0;
+    const until = m.clock.t + 5000;
+    while (m.clock.t - m.b.mo.restSince < 200 && m.clock.t < until) m.run(4);   // its last stir, once it has settled
+    assert.ok(m.clock.t < until, 'it never settled');
+    t0 = m.b.mo.restSince + rest;
+    m.run(t0 - m.clock.t + 800);
+    return t0;
+  };
+
+  test('rocked in a hand, then still 1131 ms and knocked at 0.18 g for 38 ms, as on the board: not a tap', () => {
+    const m = make();
+    m.cmd('h 43200');
+    rockThenKnock(m, 1131);
+    assert.deepEqual(motionTold(m), [], m.said.join(', '));
+    assert.equal(jolts(m).length, 1, m.said.join(', '));
+    const [, g, over, rest] = jolts(m)[0].match(/^jolt g=(\d\.\d\d) ms=(\d+) tilt=0 turn=-?\d rest=(\d+) ring=\d+ as=handled$/) || [];
+    assert.ok(g && Math.abs(g - 0.18) <= 0.02 && Math.abs(over - 38) <= 6 && Math.abs(rest - 1131) <= 4, jolts(m)[0]);
+  });
+
+  test('the same knock after 1.5 s still is a tap, at once', () => {
+    const m = make();
+    m.cmd('h 43200');
+    const t0 = rockThenKnock(m, 1520);
+    assert.deepEqual(motionTold(m), ['tap']);
+    assert.ok(m.at[m.said.indexOf('tap')] - t0 <= 8, 'at once');
+    assert.match(jolts(m)[0], / rest=15\d\d ring=\d+ as=tap$/);
   });
 
   test('set down and left alone, the cube takes knocks again once it stands still', () => {

@@ -26,7 +26,7 @@
 // clock put on by hand ends only by a twist or "C". Never in the night mood, where Sage dozes, nor in the demo.
 // Three taps on the glass (each within 700 ms of the last) put the clock on by hand while Sage shows: Sage answers the
 // first at once as ever, and the third cuts that answer short for the dissolve (as a twist or "C" cuts an act short). A
-// knock is a tap only on a cube that stood still 400 ms before it (motion.h), not in a hand tipped or rocked. A double
+// knock is a tap only on a cube that stood still 1.5 s before it (motion.h), not in a hand tipped or rocked. A double
 // tap or a shake (short or long) takes either clock away, the same way back, and a shake does nothing else then; the
 // knocks that took it away never count toward three. What was owed while the clock showed comes when Sage is back: the
 // hello for the bridge's return, and an act that took a screen saver away.
@@ -719,7 +719,7 @@ static void imuTask(void*) {
       avg += (mag - avg) * 0.008f;                 // about 125 ms of history at 1000 samples a second
       uint32_t now = millis();
       if (jolt > peakJolt || now - peakAt > 4000) { peakJolt = jolt; peakAt = now; }
-      // The tap rule: a jolt over the threshold as it begins on a cube 400 ms at rest (motion.h's struck) is a knock at
+      // The tap rule: a jolt over the threshold as it begins on a cube 1.5 s at rest (motion.h's struck) is a knock at
       // once; the author chose that over waiting to see the cube after it. A knock the rule missed (sideways, or soft
       // for its jolt) still counts once motion.h has seen it settle, from when it began.
       if (knocksReset) { knocksReset = false; knocks = 0; lastKnock = 0; }   // the knocks that took the clock away
