@@ -20,6 +20,9 @@ constexpr int W = 240, H = 240, STRIDE = W + 2;
 constexpr int MAX_PTS = 1024, MAX_SUBS = 256, MAX_STATES = 12, MAX_CLIPS = 3, MAX_DASH = 8;
 constexpr int MAX_EDGES = 4096;                       // kept for one shape (the most any frame has needed is 960)
 constexpr int MARK_WORDS = 8, TURNS = 16;             // MARK_WORDS*32 >= STRIDE
+// The operand bytes of each instruction, by its number (24's dashes follow its count): one cut short at the end of a
+// frame stops the frame there instead of reading past it.
+constexpr uint8_t ARGS[29] = {0, 0, 0, 4, 4, 8, 12, 11, 15, 8, 8, 0, 0, 0, 0, 0, 4, 2, 4, 12, 4, 4, 2, 1, 1, 10, 2, 0, 6};
 constexpr float TOL = 0.15f, PI_F = 3.14159265f;     // TOL: how far a flattened curve may stray, in pixels
 
 struct Pt { float x, y; };
@@ -59,7 +62,9 @@ struct Canvas {
     auto px = [&]() { return s16() / 16.f; };
     auto ang = [&]() { return s16() / 4096.f; };
     while (p < end) {
-      switch (*p++) {
+      uint8_t op = *p++;
+      if (op > 28 || size_t(end - p) < ARGS[op]) { overflow = true; return; }
+      switch (op) {
         case 1: beginPath(); break;
         case 2: closePath(); break;
         case 3: { float x = px(), y = px(); moveTo(tx(x, y)); break; }
@@ -84,12 +89,11 @@ struct Canvas {
         case 21: memcpy(st.stroke, p, 4); p += 4; if (recolour) recolour(st.stroke); break;
         case 22: st.lineWidth = u16() / 16.f; break;
         case 23: st.alpha = *p++; break;
-        case 24: { int n = *p++; st.nDash = 0; for (int i = 0; i < n; i++) { float v = u16() / 16.f; if (i < MAX_DASH) st.dash[st.nDash++] = v; } break; }
+        case 24: { int n = *p++; if (end - p < 2 * n) { overflow = true; return; } st.nDash = 0; for (int i = 0; i < n; i++) { float v = u16() / 16.f; if (i < MAX_DASH) st.dash[st.nDash++] = v; } break; }
         case 25: { float x = px(), y = px(), w = px(), h = px(), r = px(); roundRect(x, y, w, h, r); break; }
         case 26: st.dashOff = px(); break;
         case 27: clip(true); break;
-        case 28: if (end - p < 6) { overflow = true; return; }      // a mark, not a drawing: the board draws over it (antenna.h)
-                 anchorX = s16(); anchorY = s16(); anchorR = s16(); anchored = true; break;
+        case 28: anchorX = s16(); anchorY = s16(); anchorR = s16(); anchored = true; break;   // a mark, not a drawing: the board draws over it (antenna.h)
         default: overflow = true; return;                 // unknown instruction: stop rather than misread the rest
       }
     }

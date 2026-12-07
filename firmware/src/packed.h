@@ -17,7 +17,7 @@ namespace packed {
 constexpr uint32_t HEAD = 15;                  // u8 kind, u16 base, u32 size, u32 deflate length, u32 adler-32
 constexpr uint16_t NONE = 0xFFFF;              // no base
 constexpr uint32_t WINDOW = 3 * 240 * 240;     // a frame and its base together: the longest a pixel frame can be
-constexpr uint32_t SLACK = 64;                 // past the window, so vec.h reading an instruction cut short stays inside
+constexpr uint32_t SLACK = 64;                 // spare room past the window (vec.h stops at a frame's end: its ARGS)
 
 struct Head { uint8_t kind; uint16_t base; uint32_t size, len, adler; };
 

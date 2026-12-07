@@ -22,6 +22,10 @@ class State {
   }
 }
 
+// The operand bytes of each instruction, by its number (24's dashes follow its count): one cut short at the end of a
+// frame stops the frame there instead of reading past it (vec.h's ARGS).
+const ARGS = [0, 0, 0, 4, 4, 8, 12, 11, 15, 8, 8, 0, 0, 0, 0, 0, 4, 2, 4, 12, 4, 4, 2, 1, 1, 10, 2, 0, 6];
+
 export class Canvas {
   constructor() {
     this.fb = new Uint16Array(W * H);
@@ -48,7 +52,9 @@ export class Canvas {
     const ang = () => s16() / 4096;
     const col = (into) => { for (let i = 0; i < 4; i++) into[i] = buf[p + i]; p += 4; if (this.recolour) this.recolour(into); };
     while (p < end) {
-      switch (buf[p++]) {
+      const op = buf[p++];
+      if (op > 28 || end - p < ARGS[op]) { this.overflow = true; return; }
+      switch (op) {
         case 1: this.beginPath(); break;
         case 2: this.closePath(); break;
         case 3: { const x = px(), y = px(); this.moveTo(this.tx(x, y)); break; }
@@ -73,12 +79,11 @@ export class Canvas {
         case 21: col(this.st.stroke); break;
         case 22: this.st.lineWidth = u16() / 16; break;
         case 23: this.st.alpha = buf[p++]; break;
-        case 24: { const s = st(), n = buf[p++]; s.nDash = 0; for (let i = 0; i < n; i++) { const v = u16() / 16; if (i < MAX_DASH) s.dash[s.nDash++] = v; } break; }
+        case 24: { const s = st(), n = buf[p++]; if (end - p < 2 * n) { this.overflow = true; return; } s.nDash = 0; for (let i = 0; i < n; i++) { const v = u16() / 16; if (i < MAX_DASH) s.dash[s.nDash++] = v; } break; }
         case 25: { const x = px(), y = px(), w = px(), h = px(), r = px(); this.roundRect(x, y, w, h, r); break; }
         case 26: this.st.dashOff = px(); break;
         case 27: this.clip(true); break;
-        case 28: if (end - p < 6) { this.overflow = true; return; }    // a mark, not a drawing: the board draws over it (antenna.mjs)
-                 this.anchorX = s16(); this.anchorY = s16(); this.anchorR = s16(); this.anchored = true; break;
+        case 28: this.anchorX = s16(); this.anchorY = s16(); this.anchorR = s16(); this.anchored = true; break;   // a mark, not a drawing: the board draws over it (antenna.mjs)
         default: this.overflow = true; return;                // unknown instruction: stop rather than misread the rest
       }
     }
