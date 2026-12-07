@@ -241,11 +241,12 @@
     </section>
   </div>
 </main>
-<!-- three.js only for Realistic, imported when it is first shown: Simple needs nothing from outside but the font -->
+<!-- three.js only for Realistic, imported when it is first shown: kept in this repository (vendor/three, 0.160.0, MIT), so
+     the page loads no script from anywhere else -->
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/"
 } }
 </script>
 <script type="module" src="app.mjs"></script>

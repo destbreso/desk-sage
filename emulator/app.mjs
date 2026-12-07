@@ -198,7 +198,7 @@ function loadDevice() {
       .then(d => { device = d; d.backlight(lastBacklight); $('device-note').hidden = true; if (mode === 'realistic') d.show(); return d; })
       .catch(e => {
         deviceLoading = null;
-        $('device-note').textContent = 'Realistic draws the device with WebGL and loads three.js from a CDN: one of them is not available here. Simple needs neither.';
+        $('device-note').textContent = 'Realistic draws the device with WebGL, which is not available here. Simple needs nothing more.';
         log(`Realistic could not start: ${e.message}`, 'note');
       });
   }

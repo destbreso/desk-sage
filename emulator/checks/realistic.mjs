@@ -1,5 +1,6 @@
 // Realistic end to end: the device in 3D with the board's picture on its display, in headless Chromium.
-// With the real bridge (emulator mode, Sage's mind): the view loads with no console errors; its display shows the
+// With the real bridge (emulator mode, Sage's mind): the view loads with no console errors, under the bridge's
+// Content-Security-Policy, every script from the bridge itself (three.js from emulator/vendor/three); its display shows the
 // board's own pixels, frame after frame; a hook's act plays on it; a click on the device is a tap that reaches the
 // bridge, and a drag or a click beside it is not; the link switch cuts it (the countdown, the wait skipped, the board
 // offline with its antenna dark) and restores it (the relink and the hello); then the bridge is stopped and the
@@ -80,6 +81,13 @@ try {
   await page.go(`${base}/emulator/?mode=realistic`);
   await waitFor('the link', async () => { const s = await state(); return s && s.linked && s.mode === 'direct'; }, 20000);
   await waitFor('the 3D view', () => page.ev('!!(window.__emu.realistic && window.__emu.realistic.stats().uploads > 0)'), 30000);
+  // the page has the bridge's authority: it runs under a policy that lets only the bridge's own scripts run, and three.js
+  // comes from the repository (emulator/vendor/three), not from a CDN; a script the policy blocked is a console error
+  const policy = (await fetch(`${base}/emulator/`)).headers.get('content-security-policy') || '';
+  const scripts = await page.ev(`performance.getEntriesByType('resource').map(e => e.name).filter(u => /\\.m?js(\\?|$)/.test(u))`);
+  check('the page runs under its policy, and every script it loaded came from the bridge',
+    /(^|; )script-src 'self' 'sha256-[A-Za-z0-9+/=]+'(;|$)/.test(policy) && scripts.every(u => u.startsWith(base + '/')) && scripts.some(u => u.endsWith('/emulator/vendor/three/three.module.js')),
+    { script_src: policy.split('; ').find(d => d.startsWith('script-src')), scripts: scripts.length, from_elsewhere: scripts.filter(u => !u.startsWith(base + '/')) });
   await waitFor('the mind', () => /mind: ready/.test(blog()), 20000);
   await page.ev(RECORD);
   say('linked; waiting for the boot form to end');

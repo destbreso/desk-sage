@@ -282,6 +282,42 @@ class TheServer(unittest.TestCase):
         self.assertEqual(self.request("GET", "/status", headers={"Host": "rebound.example:%d" % self.port})[0], 403)
         self.assertEqual(self.request("GET", "/status", headers={"Origin": "http://localhost:%d" % self.port})[0], 200)
 
+    # three.js 0.160.0 from the npm package (registry sha512 DLU8lc0z...uDhng==), the same bytes jsdelivr served
+    THREE = {"vendor/three/three.module.js": "76dea8151bc9352aef3528b4262e249b2604f62543828328db978d060d61a495",
+             "vendor/three/addons/controls/OrbitControls.js": "5a44a9e86a2a0fb11933eed69bc2cd33c76a496854c1aed6ed776efa87d7b064",
+             "vendor/three/addons/environments/RoomEnvironment.js": "e21f41b7ef2016f2984a5d27850b42dffa797a6a194a138e288b06576d765a7b",
+             "vendor/three/addons/utils/BufferGeometryUtils.js": "9be041e96308775d00e2695cc607645b9a9b64fd7c0e759dd8f7c00a8d92becb"}
+
+    def test_three_js_comes_from_the_bridge_and_is_the_package_s_own(self):
+        import hashlib
+        self.assertEqual(set(self.THREE), bridge.VENDOR_FILES)
+        for name, sha in self.THREE.items():
+            status, ctype, body = self.request("GET", "/emulator/" + name)
+            self.assertEqual((status, ctype), (200, "text/javascript; charset=utf-8"), name)
+            self.assertEqual(hashlib.sha256(body).hexdigest(), sha, name)
+        for path in ("/emulator/vendor/three/LICENSE", "/emulator/vendor/three/", "/emulator/vendor/three/../../tools/buddy_bridge.py",
+                     "/emulator/vendor/three/addons/controls/TrackballControls.js"):
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        with open(os.path.join(bridge.EMULATOR_DIR, "index.html")) as f:
+            html = f.read()
+        self.assertNotRegex(html, r"https?://[^\"' ]+\.m?js", "no script from anywhere else")
+
+    def test_the_page_is_served_with_a_policy_that_runs_only_its_own_scripts(self):
+        import base64, hashlib, re
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/emulator/")
+        r = c.getresponse(); html = r.read().decode(); c.close()
+        policy = r.getheader("Content-Security-Policy")
+        rules = dict((d.split(" ", 1) + [""])[:2] for d in policy.split("; "))
+        maps = re.findall(r'<script type="importmap">(.*?)</script>', html, re.S)
+        self.assertEqual(len(maps), 1)
+        digest = base64.b64encode(hashlib.sha256(maps[0].encode()).digest()).decode()
+        self.assertEqual(rules["script-src"], f"'self' 'sha256-{digest}'", "the import map by its hash, nothing inline else")
+        self.assertEqual((rules["default-src"], rules["connect-src"], rules["object-src"], rules["frame-ancestors"]), ("'self'", "'self'", "'none'", "'none'"))
+        self.assertNotIn("unsafe-eval", policy)
+        self.assertEqual(len(re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*importmap)[^>]*>", html)), 0, "no other inline script")
+        self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+
     def raw(self, head, timeout=3):
         """A request written by hand (headers only: a body it claims is never sent), and the status of the answer."""
         import socket

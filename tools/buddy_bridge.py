@@ -64,7 +64,7 @@ Without a board: python3 tools/buddy_bridge.py --emulator (or "emulator": true i
 web emulator instead (emulator/, see its README): the bridge serves the page at /emulator/ and talks to it
 in the board's own line protocol. Everything else behaves as with a board.
 """
-import base64, glob, http.server, json, logging, logging.handlers, math, os, queue, random, re, shutil, struct, subprocess, sys, threading, time
+import base64, glob, hashlib, http.server, json, logging, logging.handlers, math, os, queue, random, re, shutil, struct, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlparse
 try:
     import serial
@@ -76,6 +76,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EMULATOR_DIR = os.path.join(ROOT, "emulator")        # the emulator's page, served from a checkout of the repository
 HARDWARE_FILES = {"model.js"}                         # what the emulator's Realistic mode takes from hardware/: the device's model
 FONT_FILES = {"GeistMono-Variable.woff2"}             # the emulator's font, from fonts/ (OFL)
+# three.js for the emulator's Realistic mode, kept in emulator/vendor/three (0.160.0, MIT): the files its import map names
+VENDOR_FILES = {"vendor/three/three.module.js", "vendor/three/addons/controls/OrbitControls.js",
+                "vendor/three/addons/environments/RoomEnvironment.js", "vendor/three/addons/utils/BufferGeometryUtils.js"}
 HOME = os.environ.get("DESKBUDDY_HOME") or os.path.expanduser("~/.desk-buddy")   # tests point this elsewhere
 NIGHT_START, NIGHT_END = 0, 8           # local hours: night (deep sleep under the blanket) is midnight to 8am
 NIGHT_SETTLE = 5 * 60                   # after it was last up to something (or you were), regular sleep this long first
@@ -2167,15 +2170,30 @@ class SlackWatch:
 
 
 buddy = None
-EMULATOR_TYPES = {".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+EMULATOR_TYPES = {".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                  ".js": "text/javascript; charset=utf-8"}
+
+
+def emulator_policy(html):
+    """The Content-Security-Policy the emulator's page is served with: its scripts only from the bridge itself (its
+    inline import map by its hash), nothing it fetches from anywhere else, no plugin, no form, and no other page framing
+    it. The page has the bridge's authority (it is this origin), so no script from elsewhere may ever run in it. Styles
+    stay inline: they run no code."""
+    hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m.encode()).digest()).decode()
+                      for m in re.findall(r"<script type=\"importmap\">(.*?)</script>", html, re.S))
+    return ("default-src 'self'; script-src 'self' %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % hashes)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _reply(self, code, body=b"", ctype="text/plain"):
-        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def _reply(self, code, body=b"", ctype="text/plain", policy=None):
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
+        if policy:
+            self.send_header("Content-Security-Policy", policy); self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers(); self.wfile.write(body)
 
     # ---- the emulator's page, its event stream and its answers (only when the bridge drives the emulator) ----
     def _emulator(self):
@@ -2228,9 +2246,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self._reply(200, f.read(), "application/octet-stream")
                 except (OSError, TypeError):
                     self._reply(404, b"no art: start the bridge with --art")
-            elif re.fullmatch(r"[a-z0-9_-]+\.(html|mjs|css)", name) and os.path.isfile(os.path.join(EMULATOR_DIR, name)):
+            elif (re.fullmatch(r"[a-z0-9_-]+\.(html|mjs|css)", name) or name in VENDOR_FILES) and os.path.isfile(os.path.join(EMULATOR_DIR, name)):
                 with open(os.path.join(EMULATOR_DIR, name), "rb") as f:
-                    self._reply(200, f.read(), EMULATOR_TYPES[os.path.splitext(name)[1]])
+                    body = f.read()
+                html = name.endswith(".html")
+                self._reply(200, body, EMULATOR_TYPES[os.path.splitext(name)[1]], emulator_policy(body.decode()) if html else None)
             else:
                 self._reply(404)
         return True
