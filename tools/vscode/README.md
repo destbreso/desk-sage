@@ -57,7 +57,7 @@ You need Sage's bridge running on your Mac. Then build the package from this fol
 ```sh
 cd tools/vscode
 npx @vscode/vsce package
-code --install-extension desk-sage-0.2.0.vsix
+code --install-extension desk-sage-0.2.1.vsix
 ```
 
 You don't need a publisher account for that. Packaging copies the emulator's board and the list of acts into the extension first, so it doesn't need this checkout once it's installed. Reload VS Code once it's in.

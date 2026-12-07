@@ -2,7 +2,7 @@
   "name": "desk-sage",
   "displayName": "Desk Sage",
   "description": "Sage on your desk shows what Claude Code and this editor are doing. Its live state, its everyday controls and its settings, in VS Code.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "desk-sage",
   "license": "SEE LICENSE IN LICENSE.md",
   "icon": "media/icon-128.png",

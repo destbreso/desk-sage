@@ -1,5 +1,5 @@
 // A fake of the bridge's routes the extension uses, on a free port of this machine: its status and stream, the acts,
-// a nap and a wake, a board command answered as the board answers, the settings and the art. What it was asked is
+// a nap and a wake, a board command answered as the board answers, the settings as its board took them and the art. What it was asked is
 // recorded.
 'use strict';
 const http = require('node:http');
@@ -44,18 +44,19 @@ function fakeBridge(start = {}) {
         if (req.method === 'GET') return json(200, status.settings);
         let patch; try { patch = JSON.parse(body); } catch { return reply(400, 'a JSON object'); }
         if (Object.keys(patch).some((k) => !(k in status.settings))) return reply(400, 'not a setting the panel may change');
-        Object.assign(status.settings, patch);
+        for (const [k, v] of Object.entries(patch)) if (!fake.refuses.includes(k)) status.settings[k] = v;     // (as the board took them)
         return json(200, status.settings);
       }
       if (req.method === 'POST' && req.url === '/editor') return reply(204);
       return reply(404);
     });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    port: server.address().port, status, asked,
+  const fake = {
+    status, asked, refuses: [],                        // (settings its board does not take, as an older firmware)
     push(kind, data) { for (const s of streams) send(s, kind, data); },
     close: () => new Promise((r) => { for (const s of streams) s.destroy(); server.close(() => r()); }),
-  })));
+  };
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(Object.assign(fake, { port: server.address().port }))));
 }
 
 module.exports = { fakeBridge };

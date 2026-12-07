@@ -114,7 +114,7 @@ kbd { font: 11px var(--mono); color: var(--faint); }
 .combo:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
 .combo .ci { color: var(--dim); font-size: 14px; vertical-align: 0; }
 .combo input { flex: 1; min-width: 0; background: transparent; border: none; color: var(--vscode-input-foreground, var(--fg)); font: 12px var(--mono); padding: 0; }
-.combo input::placeholder { color: var(--faint); }
+.combo input::placeholder, input.num::placeholder { color: var(--faint); }
 .combo input:focus-visible { outline: none; }
 .combo .count { color: var(--faint); font-size: 11px; white-space: nowrap; }
 .combo .drop { background: none; border: none; padding: 0 4px; height: 24px; cursor: pointer; }
@@ -144,6 +144,7 @@ kbd { font: 11px var(--mono); color: var(--faint); }
 .seg { display: inline-flex; }
 .seg button { border: 1px solid var(--inputline); background: transparent; height: 22px; padding: 0 7px; margin-right: -1px; color: var(--dim); font: 11px var(--mono); cursor: pointer; }
 .seg button[aria-checked="true"] { border-color: var(--g); color: var(--gtext); position: relative; z-index: 1; }
+.seg button.first { border-style: dashed; color: var(--faint); position: relative; z-index: 1; }   /* the board's default, not yet said */
 .seg button:hover { background: var(--hover); }
 .seg button:focus-visible { position: relative; z-index: 2; }
 .num { width: 50px; height: 22px; border: 1px solid var(--inputline); background: var(--input); color: var(--vscode-input-foreground, var(--fg)); font: 11.5px var(--mono); padding: 0 6px; margin-right: 6px; }

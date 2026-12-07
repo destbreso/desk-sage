@@ -57,7 +57,7 @@ const live = { phase: 'live', mood: 'working', moodKey: 'working', napping: fals
   battery: { left: 0.64 }, clock: { on: false, state: 'off', look: 'c', idle: 3, time: '14:32' }, mind: { ready: true, acts: 64 },
   lately: [[NOW - 20, 'reading', 'holo_read', 'claude'], [NOW - 47, 'tests failed', 'work_tests_fail', 'editor'], [NOW - 136, 'a file saved', 'fidget_mark', 'editor'], [NOW - 151, 'a tap', 'tap_hello', 'board'], [NOW - 325, 'a push', 'life_deploy', 'claude']]
     .map(([t, what, act, source]) => ({ t, what, act, source })),
-  settings: { clock_look: 'c', clock_idle: 3, tap_g: 0.15, mind: true, slack_vip_minutes: 30 } };
+  settings: { clock_look: 'c', clock_idle: 3, tap_g: 0.15, mind: true, slack_vip_minutes: 30 }, boardFirst: { clock_look: 'c', clock_idle: 3 } };
 const TELLS = { saves: true, builds: true, debugging: true, git: true, errors: true, taskStarts: false };
 const CATALOGUE = JSON.parse(readFileSync(join(EXT, 'webview', 'acts.json'), 'utf8'));
 const NAMES = Object.keys(CATALOGUE).concat(['hello']).sort();
@@ -156,6 +156,24 @@ try {
   await sleep(700);
   check('a tooltip in plain words', await b.ev(`!document.getElementById('tip').hidden && /sleeps now/.test(document.getElementById('tip').textContent)`));
   await shot('feedback-failed-tooltip-light');
+
+  // 05: the settings before the board has said its clock: its first values greyed, never as values; then what it says
+  await open('dark', { art: false, folds: [['setHead', true]] });
+  await post({ type: 'view', view: { ...live, clock: null, settings: { ...live.settings, clock_look: null, clock_idle: null } }, tells: TELLS });
+  const field = (id) => b.ev(`(() => { const e = document.getElementById('${id}'); return { value: e.value, placeholder: e.placeholder, tip: e.dataset.tip }; })()`);
+  let saver = await field('saver'), tap = await field('tap');
+  check('the screen saver not yet said: empty, its default greyed and said in its tip', saver.value === '' && saver.placeholder === '3' && /Not said by the board yet: 3 is its default/.test(saver.tip));
+  check('the tap threshold the board said is shown as its value', tap.value === '0.15' && tap.placeholder === '');
+  check('the clock look not yet said: none checked, its default marked and said in the tip', await b.ev(`(() => { const g = document.getElementById('look');
+    return !g.querySelector('[aria-checked=true]') && g.querySelector('[data-look=c]').classList.contains('first') && /segments is its default/.test(g.dataset.tip); })()`));
+  await shot('settings-not-said-dark');
+  await post({ type: 'view', view: { ...live, clock: { ...live.clock, look: 'b', idle: 5 }, settings: { ...live.settings, clock_look: 'b', clock_idle: 5 } }, tells: TELLS });
+  saver = await field('saver');
+  check('once said, the board\'s values are the values', saver.value === '5' && saver.placeholder === '' && !/Not said/.test(saver.tip)
+    && await b.ev(`document.querySelector('#look [data-look=b]').getAttribute('aria-checked') === 'true' && !document.querySelector('#look .first')`));
+  await post({ type: 'view', view: { ...live, settings: { ...live.settings, tap_g: null } }, tells: TELLS });
+  tap = await field('tap');
+  check('a tap threshold not yet said is empty, and its tip says so', tap.value === '' && tap.placeholder === '' && /Not said by the board yet\.$/.test(tap.tip));
   if (b.errors.length) failures.push(...b.errors.slice(0, 5));
 } catch (e) {
   failures.push(String(e && e.stack || e));

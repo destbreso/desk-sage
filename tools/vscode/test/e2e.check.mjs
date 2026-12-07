@@ -1,7 +1,8 @@
 // The extension's side of the bridge end to end, without hardware: the real bridge in emulator mode (a temporary
 // home), the emulator's page in headless Chromium as the board, and the extension host's own client (bridge.js)
 // asking what the panel asks. The clock and the turn report answered by the board itself, an act and the replica's lines,
-// a nap and a wake, a setting kept in config.json and given to the board, the art, and what is refused.
+// a nap and a wake, the board's settings as it says them, a setting kept in config.json and given to the board, the art,
+// and what is refused.
 //   node tools/vscode/test/e2e.check.mjs          (about half a minute)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, statSync, rmSync } from 'node:fs';
@@ -30,6 +31,10 @@ try {
   await b.go(`http://127.0.0.1:${port}/emulator/`);
   step('the emulator connected as the board', !!(await until(() => client.status && client.status.device, 20000)), client.status && client.status.link);
   await sleep(4500);                                            // (the board forms out of the rain as it boots)
+  const said = () => client.status.settings || {};
+  step('its tap threshold as the board says it, asked when it connected', !!(await until(() => said().tap_g === 0.35)), String(said().tap_g));
+  step('its clock look not known before the board says it, with the board\'s default beside it',
+    said().clock_look == null && said().clock_idle == null && !!client.status.board_first && client.status.board_first.clock_look === 'c');
 
   let r = await client.board('C on');
   step('the clock on, answered by the board', r.ok && /^ok clock=on look=[abc] idle=\d+ time=/.test(r.text), r.text);
@@ -64,6 +69,9 @@ try {
   const cfg = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
   step('a setting kept in config.json, the owner\'s alone', r.ok && cfg.tap_g === 0.2 && cfg.slack_vip_minutes === 40 && (statSync(join(home, 'config.json')).mode & 0o777) === 0o600);
   step('and given to the board', /-> T 0\.20/.test(readFileSync(join(home, 'bridge.log'), 'utf8')));
+  step('and the answer is what the board took', r.json && r.json.tap_g === 0.2, r.json && String(r.json.tap_g));
+  r = await client.settings({ clock_idle: 7 });
+  step('the screen saver answered by the board', r.ok && r.json && r.json.clock_idle === 7 && r.json.clock_look === 'c', r.json && String(r.json.clock_idle));
 
   r = await client.art();
   step('the art, for the replica', r.ok && r.raw.length === statSync(ART).size, `${r.raw && r.raw.length} bytes`);

@@ -41,6 +41,7 @@ function view({ status, up, everUp, now = Date.now() / 1000 }) {
     mind: s.mind ? { ready: !!s.mind.ready, off: !!s.mind.off, acts: typeof s.mind.acts === 'number' ? s.mind.acts : s.mind.acts ? Object.keys(s.mind.acts).length : null } : { ready: false, off: true },
     lately: Array.isArray(s.decisions) ? s.decisions.filter((d) => d.act).slice(-5).reverse() : [],
     settings: s.settings || null,
+    boardFirst: s.board_first || null,       // (the board's first values, for placeholders until it says its own)
   };
 }
 

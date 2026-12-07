@@ -90,6 +90,17 @@ test('every action from the panel goes through the host, and says what happened 
   assert.equal(lastResult().message, "the editor doesn't tell Sage about saves");
 });
 
+test('a setting is said saved only when the board took it', async () => {
+  fb.refuses = ['clock_idle'];
+  try {
+    await panelView.receive({ type: 'do', id: 20, action: 'setting', arg: { key: 'clock_idle', value: 7 } });
+    assert.equal(lastResult().ok, true);
+    assert.equal(lastResult().message, "screen saver kept: the board hasn't taken it yet");
+    await panelView.receive({ type: 'do', id: 21, action: 'setting', arg: { key: 'tap_g', value: 0.25 } });
+    assert.equal(lastResult().message, 'tap sensitivity saved');
+  } finally { fb.refuses = []; }
+});
+
 test('the readouts: switched on through the board, their lines passed on as the board says them', async () => {
   await panelView.receive({ type: 'do', id: 9, action: 'readout', arg: { kind: 'frames', on: true } });
   assert.deepEqual(lastAsked(), ['POST', '/board', 'D 1']);
@@ -173,6 +184,9 @@ test('the view of Sage: each phase, in words', () => {
   assert.equal(barText(view({ up: true, status: { ...s, mood: 'working', clock: { state: 'idle', time: '--:--' } } })), 'working');
   const u = view({ up: true, status: { mood: 'idle', device: true, usage: { five_hour: { pct: 30, resets: 2e9 }, seven_day: { pct: 60, resets: 2e9 } } }, now: 1e9 });
   assert.equal(u.battery.left.toFixed(2), '0.40', 'the busier window');
+  const first = view({ up: true, status: { ...s, settings: { clock_look: null, clock_idle: null, tap_g: 0.15 }, board_first: { clock_look: 'c', clock_idle: 3 } } });
+  assert.deepEqual(first.boardFirst, { clock_look: 'c', clock_idle: 3 }, "the board's first values, for placeholders");
+  assert.equal(first.settings.clock_idle, null, 'never filled in from them');
 });
 
 test('the manifest: every command it lists is registered and every one registered listed, its files there, its art marked', () => {

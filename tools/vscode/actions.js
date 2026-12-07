@@ -51,7 +51,12 @@ class Actions {
   async setting(key, value) {
     const r = await this.bridge.settings({ [key]: value });
     const words = { clock_look: 'clock look', clock_idle: 'screen saver', tap_g: 'tap sensitivity', mind: 'the mind', slack_vip_minutes: 'Slack letters' }[key] || key;
-    return r.ok ? { ok: true, message: `${words} saved`, settings: r.json } : { ok: false, message: why(r, `Saving ${words}`) };
+    if (!r.ok) return { ok: false, message: why(r, `Saving ${words}`) };
+    // the board's own settings come back as the board took them: the same, or kept for when it takes them
+    const board = key === 'clock_look' || key === 'clock_idle' || key === 'tap_g';
+    const said = r.json ? r.json[key] : undefined;
+    const took = !board || (key === 'tap_g' ? typeof said === 'number' && Math.round(said * 100) === Math.round(value * 100) : said === value);
+    return { ok: true, message: took ? `${words} saved` : `${words} kept: the board hasn't taken it yet`, settings: r.json };
   }
 
   /** the bridge's login item, started again (it is installed once, by tools/install_bridge.sh) */

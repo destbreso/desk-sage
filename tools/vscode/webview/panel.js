@@ -12,6 +12,8 @@
   let view = null, tells = {}, readouts = { turns: false, frames: false }, catalogue = {}, names = [], replica = null, ids = 0;
   const pending = new Map();
   const words = (act) => (catalogue[act] || [])[0] || '';
+  const LOOKS = { a: 'stacked', b: 'one line', c: 'segments' };
+  const TIPS = { look: $('look').dataset.tip, saver: $('saver').dataset.tip, tap: $('tap').dataset.tip };   // (as the page has them)
 
   // ── the parts of Sage now ──
   function chip(cls, icon, text) { return `<span class="chip ${cls}">${icon ? `<i class="ci ${icon}" aria-hidden="true"></i>` : ''}${text}</span>`; }
@@ -88,12 +90,19 @@
     $('log').hidden = !anyReadout; $('legend').hidden = !readouts.frames;
     if (noBoard && !$('note').textContent) note('failed', 'these need Sage connected', true);
 
-    // settings: what the board and the bridge keep, and what the editor tells
-    const s = v.settings || {};
-    for (const b of $('look').querySelectorAll('[role=radio]')) { const on = b.dataset.look === (s.clock_look || (v.clock && v.clock.look)); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
+    // settings: what the board and the bridge keep, and what the editor tells. The board's only once it has said them;
+    // until then its first values, greyed, and the tip says so
+    const s = v.settings || {}, dflt = v.boardFirst || {};
+    const lookNow = s.clock_look || (v.clock && v.clock.look) || null;
+    for (const b of $('look').querySelectorAll('[role=radio]')) {
+      const on = b.dataset.look === lookNow;
+      b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1;
+      b.classList.toggle('first', !lookNow && b.dataset.look === dflt.clock_look);
+    }
     if (!$('look').querySelector('[tabindex="0"]')) $('look').querySelector('[role=radio]').tabIndex = 0;
-    fill($('saver'), s.clock_idle ?? (v.clock ? v.clock.idle : null));
-    fill($('tap'), s.tap_g);
+    $('look').dataset.tip = TIPS.look + (lookNow ? '' : ` Not said by the board yet${dflt.clock_look ? `: ${LOOKS[dflt.clock_look]} is its default` : ''}.`);
+    known($('saver'), s.clock_idle ?? (v.clock ? v.clock.idle : null), dflt.clock_idle, TIPS.saver);
+    known($('tap'), s.tap_g, null, TIPS.tap);
     fill($('slack'), s.slack_vip_minutes);
     const mindOn = v.mind ? !v.mind.off : true;
     $('mind').setAttribute('aria-checked', String(mindOn)); $('mindWord').textContent = mindOn ? 'on' : 'off';
@@ -101,11 +110,18 @@
     for (const [id, ok] of [['saver', live], ['tap', !off], ['slack', !off]]) $(id).disabled = !ok;
     for (const b of $('look').querySelectorAll('button')) b.disabled = !live;
     $('mind').setAttribute('aria-disabled', String(off));
-    const look = { a: 'stacked', b: 'one line', c: 'segments' }[s.clock_look || (v.clock && v.clock.look)] || '';
+    const look = LOOKS[lookNow] || '';
     const saver = s.clock_idle ?? (v.clock ? v.clock.idle : null);
     $('setSummary').textContent = [look, saver != null ? (saver ? `saver ${saver} min` : 'no saver') : '', `mind ${mindOn ? 'on' : 'off'}`].filter(Boolean).join(', ');
   }
   function fill(input, value) { if (document.activeElement !== input && value != null) input.value = value; }
+  // a value the board has said; or none yet, its first value then a greyed placeholder and never a value
+  function known(input, value, firstValue, tip) {
+    if (value != null) { fill(input, value); input.placeholder = ''; input.dataset.tip = tip; return; }
+    if (document.activeElement !== input) input.value = '';
+    input.placeholder = firstValue != null ? String(firstValue) : '';
+    input.dataset.tip = `${tip} Not said by the board yet${firstValue != null ? `: ${firstValue} is its default` : ''}.`;
+  }
 
   // ── asking the host, and saying what happened ──
   let noteTimer = 0;
