@@ -111,6 +111,12 @@ export function reading(pose, t) {
 }
 // at rest on the desk
 export const REST = reading(() => ({}), 0);
+// A knock as the board logged the author's on the desk, along the sensor's x: its peak (g), over 0.1 g for about
+// `over` ms, ringing at 150 Hz and dying away, with a sample of its rise before it; dt in ms from the knock.
+export const knockShape = (g, over) => {
+  const tau = over / Math.log(g / 0.1);
+  return dt => dt < -1 || dt >= 300 ? 0 : dt < 0 ? 0.07 : g * Math.exp(-dt / tau) * Math.cos(2 * Math.PI * 0.15 * dt);
+};
 
 // a gesture on top of where the hand left the device (moved or turned on the desk)
 const compose = (a, b) => ({ rx: (a.rx || 0) + (b.rx || 0), rz: (a.rz || 0) + (b.rz || 0), ry: (a.ry || 0) + (b.ry || 0),

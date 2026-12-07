@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Board, BL_NIGHT } from '../board.mjs';
 import { inflate } from '../inflate-node.mjs';
-import { Hand, reading } from '../gestures.mjs';
+import { Hand, reading, knockShape } from '../gestures.mjs';
 import * as clockface from '../clock.mjs';
 import { compare } from '../checks/clock_fidelity.mjs';
 
@@ -423,7 +423,7 @@ describe('hard knocks (on the board, they rattle the cube)', () => {
     m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0;
     knocks(m, 0); m.run(1500);
     assert.deepEqual(m.said.filter(l => !l.startsWith('jolt')), ['tap']);
-    assert.match(m.said.find(l => l.startsWith('jolt')), /^jolt g=\d\.\d\d ms=1\d\d tilt=0 turn=-?0 as=tap$/);
+    assert.match(m.said.find(l => l.startsWith('jolt')), /^jolt g=\d\.\d\d ms=1\d\d tilt=0 turn=-?0 rest=9999 ring=\d\d as=tap$/);
   });
 
   test('two hard knocks 250 ms apart, the second while the cube still rattles: a double tap takes the clock away', () => {
@@ -447,6 +447,117 @@ describe('hard knocks (on the board, they rattle the cube)', () => {
     m.hand.start('nudge', m.clock.t); m.run(3000);
     assert.equal(m.said.length, 1, m.said.join(', '));
     assert.match(m.said[0], /^moved 0\.\d\d$/);
+  });
+});
+
+// the hand's readings with knocks (knockShape) added at these clock times
+const withKnocks = (m, list) => {
+  const feel = ms => m.hand.reading(ms);
+  m.b.feel = ms => { const r = [...feel(ms)]; for (const [at, k] of list) r[0] += k(ms - at); return r; };
+};
+const jolts = m => m.said.filter(l => l.startsWith('jolt'));
+const motionTold = m => m.said.filter(l => !l.startsWith('jolt'));
+
+describe('the author\'s knocks on the desk, as the board logged them (all tilt 0)', () => {
+  // the jolt line's peak within 10% and its time over the threshold within 6 ms of the board's
+  const like = (line, g, over) => {
+    const [, pg, pms] = line.match(/^jolt g=(\d\.\d\d) ms=(\d+) tilt=0 turn=-?0 rest=\d+ ring=\d+ as=tap$/) || [];
+    assert.ok(pg, line);
+    assert.ok(Math.abs(pg - g) <= 0.1 * g && Math.abs(pms - over) <= 6, `${line}, logged g=${g} ms=${over}`);
+  };
+
+  test('one knock (1.33 g, 30 ms) is a tap, about 130 ms after it', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0; m.at.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, [[t0, knockShape(1.33, 30)]]); m.run(1500);
+    assert.deepEqual(motionTold(m), ['tap']);
+    like(jolts(m)[0], 1.33, 30);
+    const late = m.at[m.said.indexOf('tap')] - t0;
+    assert.ok(late >= 100 && late <= 160, `told ${late} ms after the knock`);
+  });
+
+  test('three (1.33 g 30 ms, 1.61 g 29 ms, 2.67 g 31 ms) about 350 ms apart put the clock on', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, [[t0, knockShape(1.33, 30)], [t0 + 366, knockShape(1.61, 29)], [t0 + 718, knockShape(2.67, 31)]]); m.run(2000);
+    assert.deepEqual(motionTold(m), ['tap', 'taps 3', 'clock on']);
+    jolts(m).forEach((l, i) => like(l, [1.33, 1.61, 2.67][i], [30, 29, 31][i]));
+  });
+
+  test('his double tap (1.00 g 22 ms, 0.76 g 36 ms) takes the clock away', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('C'); m.run(9000); m.cmd('M 1'); m.said.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, [[t0, knockShape(1.00, 22)], [t0 + 360, knockShape(0.76, 36)]]); m.run(1500);
+    assert.deepEqual(motionTold(m), ['clock off']);
+    jolts(m).forEach((l, i) => like(l, [1.00, 0.76][i], [22, 36][i]));
+  });
+});
+
+describe('a cube in a hand never makes a tap (the author held it by its base and tipped it: six jolts were taps, three the clock)', () => {
+  // knocks as a hand jolts the cube: the author's own on the desk, and the ones the board took for taps in his hand
+  const JOSTLES = [[1.33, 30], [0.45, 51], [0.28, 17], [1.61, 29], [0.30, 95], [2.67, 31], [1.46, 75], [0.76, 36]];
+  const tip = (m, to, ms) => {                              // tip it toward you (positive) or away, by `to` degrees from now, slowly
+    const from = m.hand.target.rx, steps = ms / 50;
+    for (let k = 1; k <= steps; k++) { m.hand.drag(0, ((from + (to - from) * k / steps) - m.hand.from.rx) * 4, m.clock.t); m.run(50); }
+  };
+
+  test('held still and jolted, again and again: every jolt handled, none a tap', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1');
+    m.hand.grab('tilt', m.clock.t); m.run(1500); m.said.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, JOSTLES.map(([g, over], i) => [t0 + 900 * i, knockShape(g, over)]));
+    m.run(900 * JOSTLES.length + 500);
+    assert.deepEqual(motionTold(m).filter(l => /^(tap|taps|clock)/.test(l)), [], m.said.join(', '));
+    assert.equal(jolts(m).length, JOSTLES.length, m.said.join(', '));
+    for (const l of jolts(m)) assert.match(l, / as=(handled|ignored)$/);   // ignored: under the emulator's threshold
+  });
+
+  test('three jolts in a hand 350 ms apart are not three taps: a move', () => {
+    const m = make();
+    m.cmd('h 43200');
+    m.hand.grab('tilt', m.clock.t); m.run(1500); m.said.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, [[t0, knockShape(1.33, 30)], [t0 + 366, knockShape(1.61, 29)], [t0 + 718, knockShape(2.67, 31)]]); m.run(2000);
+    assert.equal(m.said.length, 1, m.said.join(', '));
+    assert.match(m.said[0], /^moved 2\.\d\d$/);
+  });
+
+  test('tipped slowly toward and away, held, rocked and set down, jolted all along as in the take: no tap, and the clock stays off', () => {
+    const m = make();
+    m.cmd('h 43200'); m.cmd('M 1'); m.said.length = 0;
+    const t0 = m.clock.t;
+    // the take's taps came at 2.0, 6.4, 7.8, 14.9, 34.3 and 43.1 s; set down with two bumps as it settles
+    const at = [2000, 6400, 7800, 14900, 34300, 43100];
+    withKnocks(m, [...at.map((a, i) => [t0 + a, knockShape(...JOSTLES[i])]), [t0 + 44000, knockShape(1.0, 22)], [t0 + 44250, knockShape(0.76, 36)]]);
+    m.hand.grab('tilt', m.clock.t); m.run(1500);
+    tip(m, 12, 2000); m.run(7000);                          // toward you, slowly, and held
+    tip(m, 0, 2000); m.run(3000);                           // back to the middle
+    tip(m, -12, 2000); m.run(6000);                         // away, slowly, and held
+    tip(m, 0, 2000); m.run(3000);                           // back
+    tip(m, 8, 1000);                                        // toward you again, rocked a little
+    for (let k = 0; k < 6; k++) { tip(m, 4, 500); tip(m, 10, 500); }
+    tip(m, 0, 1000);
+    m.run(Math.max(0, t0 + 43900 - m.clock.t));
+    m.hand.release(m.clock.t); m.run(3000);                 // set down, and it settles
+    assert.deepEqual(motionTold(m).filter(l => /^(tap|taps|clock)/.test(l)), [], motionTold(m).join(', '));
+    assert.equal(m.state(), 'off');
+    const seen = jolts(m);
+    assert.ok(seen.length >= at.length + 2, seen.join(' | '));
+    assert.ok(!seen.some(l => / as=tap$/.test(l)), seen.join(' | '));
+  });
+
+  test('set down and left alone, the cube takes knocks again once it stands still', () => {
+    const m = make();
+    m.cmd('h 43200');
+    m.hand.grab('tilt', m.clock.t); m.run(1500);
+    m.hand.release(m.clock.t); m.run(2500); m.said.length = 0;
+    const t0 = m.clock.t + 20;
+    withKnocks(m, [[t0, knockShape(1.33, 30)]]); m.run(800);
+    assert.deepEqual(m.said, ['tap']);
   });
 });
 

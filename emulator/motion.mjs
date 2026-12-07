@@ -11,7 +11,9 @@ export const TURN_PER_DPS = 0.15, TURN_MAX = 65;
 export const TWIST_DPS = 30, TWIST_MIN = 40, TWIST_MAX = 135, TWIST_BACK = 30, TWIST_SLACK = 40, TWIST_STILL_MS = 800;
 export const TURN_REPORT_MIN = 15;
 export const JOLT_QUIET_MS = 100, KNOCK_MS = 150, KNOCK_TILT = 4, KNOCK_TURN = 5;
-export const JOLT_IGNORED = 0, JOLT_TAP = 1, JOLT_MOVE = 2;
+export const REST_MS = 400, RING_MS = 50, LEAD_MS = 10, REST_COS = f(0.9998477);
+export const POISE_DEG = 2, POISE_DPS = 40, POISE_PX = 3, POISE_TURN = 4, POISE_TURN_DPS = 60;
+export const JOLT_IGNORED = 0, JOLT_TAP = 1, JOLT_MOVE = 2, JOLT_HANDLED = 3;
 
 export class Motion {
   constructor() {
@@ -25,9 +27,9 @@ export class Motion {
     this.twistPending = false; this.twistDeg = 0;
     this.turnPending = false; this.turnOut = 0; this.turnNet = 0; this.turnAll = 0; this.turnPeak = 0; this.turnMoved = 0; this.turnMs = 0;
     this.turnShook = false; this.turnSpun = false; this.turnTwist = false;
-    this.joltPending = false; this.joltPeak = 0; this.joltTilt = 0; this.joltTurn = 0; this.joltMs = 0; this.joltAs = 0;
+    this.joltPending = false; this.joltPeak = 0; this.joltTilt = 0; this.joltTurn = 0; this.joltMs = 0; this.joltRest = 0; this.joltRing = 0; this.joltAs = 0;
     this.knockPending = false; this.knockAt = 0; this.tapG = f(0.15);
-    this.shaking = false; this.calm = true;
+    this.still = true;
     // private, as motion.h has them
     this.first = true;
     this.dx = 0; this.dy = 0; this.dz = 1; this.bx = 0; this.by = 0; this.bz = 0;
@@ -39,8 +41,11 @@ export class Motion {
     this.lastSpin = 0;
     this.twStart = 0; this.twStir = 0; this.twNet = 0; this.twPeak = 0; this.twAll = 0; this.twFast = 0; this.twMoved = 0;
     this.brStart = 0; this.brLast = 0; this.brPeak = 0; this.brTurn = 0; this.bux = 0; this.buy = 0; this.buz = 1; this.moveReal = false;
+    this.brStir = 0; this.brSince = 0; this.brRest = 0;
+    this.restSince = 0; this.tapAt = 0; this.rax = 0; this.ray = 0; this.raz = 1;
+    this.stirRun = 0; this.restBefore = 0;
     this.sp = 0; this.sv = 0;
-    this.lastHard = 0; this.shakeStart = 0; this.calmSince = 0; this.shakeSaid = false;
+    this.lastHard = 0; this.shakeStart = 0; this.shakeSaid = false;
   }
 
   // one sample: the accelerometer in g, the gyroscope in degrees a second, the time since the last sample in seconds
@@ -50,7 +55,7 @@ export class Motion {
     const mag = f(Math.sqrt(x * x + y * y + z * z));
     if (mag > 0.2) {
       const ux = f(x / mag), uy = f(y / mag), uz = f(z / mag);
-      if (this.first) { this.dx = this.fx = this.sx = ux; this.dy = this.fy = this.sy = uy; this.dz = this.fz = this.sz = uz; this.first = false; }
+      if (this.first) { this.rax = this.dx = this.fx = this.sx = ux; this.ray = this.dy = this.fy = this.sy = uy; this.raz = this.dz = this.fz = this.sz = uz; this.first = false; }
       this.fx = f(this.fx + (ux - this.fx) * 0.05); this.fy = f(this.fy + (uy - this.fy) * 0.05); this.fz = f(this.fz + (uz - this.fz) * 0.05);
       this.sx = f(this.sx + (ux - this.sx) * 0.005); this.sy = f(this.sy + (uy - this.sy) * 0.005); this.sz = f(this.sz + (uz - this.sz) * 0.005);
       const steady = Math.abs(mag - 1) < 0.03 && Math.abs(this.fx - this.sx) + Math.abs(this.fy - this.sy) + Math.abs(this.fz - this.sz) < 0.01;
@@ -100,6 +105,7 @@ export class Motion {
       this.turn = this.yh; this.turnRate = this.yhv;
     }
     const linMag = f(Math.sqrt(this.linX * this.linX + this.linY * this.linY + this.linZ * this.linZ));
+    const stir = linMag > 0.05 || this.spin > 15;
     const hard = linMag > 0.3 || this.spin > 200;
     if (hard) this.lastHard = ms;
     if (ms - this.lastHard > 330) {
@@ -111,20 +117,29 @@ export class Motion {
     if (this.shakePending) this.moveShook = true;
     const strength = Math.max(linMag, f(this.spin / 300));
     if (strength > 0.1) { this.lastMove = ms; if (!this.moveStart) { this.moveStart = ms; this.movePeak = 0; this.moveShook = false; this.moveSpin = 0; this.moveReal = false; } if (strength > this.movePeak) this.movePeak = strength; }
-    // a jolt: the burst followed, then classified once quiet
+    // a jolt: the burst followed (and whether the cube stood still before it, and until when it stirred), then
+    // classified once quiet
     if (strength > 0.1) {
-      if (!this.brStart) { this.brStart = ms; this.brPeak = 0; this.brTurn = 0; this.bux = this.dx; this.buy = this.dy; this.buz = this.dz; }
+      if (!this.brStart) {
+        this.brStart = ms; this.brPeak = 0; this.brTurn = 0; this.bux = this.dx; this.buy = this.dy; this.buz = this.dz;
+        this.brSince = this.stirRun && ms - this.stirRun <= LEAD_MS ? this.restBefore : this.restSince;   // stirred only just now: its own rise
+        this.brRest = !this.brSince || ms - this.brSince > 9999 ? 9999 : ms - this.brSince;
+      }
       this.brLast = ms;
       if (linMag > this.brPeak) this.brPeak = linMag;
     }
     if (this.brStart) {
       this.brTurn = f(this.brTurn + this.yawRate * dt);
+      if (stir) this.brStir = ms;
       if (ms - this.brLast >= JOLT_QUIET_MS) {
         const dot = f(this.bux * this.dx + this.buy * this.dy + this.buz * this.dz), tilt = f(Math.acos(dot > 1 ? 1 : dot) * 57.29578);
-        const lasted = this.brLast - this.brStart;
-        const as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || Math.abs(this.brTurn) > KNOCK_TURN ? JOLT_MOVE : this.brPeak >= this.tapG ? JOLT_TAP : JOLT_IGNORED;
-        if (as === JOLT_TAP) { this.knockPending = true; this.knockAt = this.brStart; } else this.moveReal = true;
-        Object.assign(this, { joltPending: true, joltPeak: this.brPeak, joltMs: lasted, joltTilt: tilt, joltTurn: this.brTurn, joltAs: as });
+        const lasted = this.brLast - this.brStart, ring = this.brStir - this.brLast;
+        const as = lasted >= KNOCK_MS || tilt > KNOCK_TILT || Math.abs(this.brTurn) > KNOCK_TURN ? JOLT_MOVE : this.brPeak < this.tapG ? JOLT_IGNORED
+          : this.brRest < REST_MS || ring > RING_MS ? JOLT_HANDLED : JOLT_TAP;
+        if (as === JOLT_TAP) { this.knockPending = true; this.knockAt = this.tapAt = this.brStart; this.restSince = this.brSince; }   // still at rest
+        else { this.moveReal = true; this.restSince = ms; }
+        this.stirRun = 0; this.rax = this.dx; this.ray = this.dy; this.raz = this.dz;
+        Object.assign(this, { joltPending: true, joltPeak: this.brPeak, joltMs: lasted, joltTilt: tilt, joltTurn: this.brTurn, joltAs: as, joltRest: this.brRest, joltRing: ring });
         this.brStart = 0;
       }
     }
@@ -140,7 +155,6 @@ export class Motion {
     }
     // a twist: open from the first sample turning faster than TWIST_DPS, closed once nothing has moved for
     // TWIST_STILL_MS
-    const stir = linMag > 0.05 || this.spin > 15;
     if (!this.twStart && Math.abs(this.yawRate) > TWIST_DPS) { this.twStart = ms; this.twNet = 0; this.twPeak = 0; this.twAll = 0; this.twFast = 0; this.twMoved = 0; }
     if (this.twStart) {
       this.twNet = f(this.twNet + this.yawRate * dt); this.twAll = f(this.twAll + Math.abs(this.yawRate) * dt);
@@ -161,8 +175,19 @@ export class Motion {
       }
     }
     if (ms - this.lastHard > 2000) this.shakeSaid = false;
-    this.shaking = !!this.shakeStart && ms - this.shakeStart > 300;
-    this.calm = ms - this.calmSince >= 0;
-    if (linMag > 0.05 || this.spin > 15) this.calmSince = ms + 150;
+    // at rest since restSince (0: since it started) while no jolt is open: up near where it settled, nothing stirring,
+    // its body not balancing unless only knocks moved it since it settled
+    if (!this.brStart) {
+      const poised = Math.abs(this.lean) < POISE_DEG && Math.abs(this.leanRate) < POISE_DPS && Math.abs(this.slide) < POISE_PX && Math.abs(this.pitch) < POISE_DEG &&
+        Math.abs(this.pitchRate) < POISE_DPS && Math.abs(this.turn) < POISE_TURN && Math.abs(this.turnRate) < POISE_TURN_DPS;
+      const knocked = !!this.tapAt && this.tapAt - this.restSince >= 0;
+      const moved = f(this.rax * this.dx + this.ray * this.dy + this.raz * this.dz) < REST_COS || (!poised && !knocked);
+      if (stir || moved) {
+        if (moved) this.stirRun = 0;
+        else if (!this.stirRun || ms - this.restSince > LEAD_MS) { this.restBefore = this.restSince; this.stirRun = ms; }   // a new run of stirring
+        this.restSince = ms; this.rax = this.dx; this.ray = this.dy; this.raz = this.dz;
+      }
+    }
+    this.still = !this.brStart && (!this.restSince || ms - this.restSince >= REST_MS);
   }
 }

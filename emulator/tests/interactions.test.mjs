@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Board } from '../board.mjs';
 import { inflate } from '../inflate-node.mjs';
-import { Hand } from '../gestures.mjs';
+import { Hand, knockShape } from '../gestures.mjs';
 
 const SAGE = new Uint8Array(readFileSync(new URL('../../firmware/data/sage.bin', import.meta.url)));
 
@@ -121,6 +121,22 @@ row('a hard knock', gesture('knock'), 600, {
   'the clock by itself': { said: ['clock off'], then: clockIs('unforming') },
   'the clock coming': { said: [], then: clockIs('leaving', 'forming') },
   'the clock going': { said: [], then: clockIs('unforming', 'returning', 'off') },
+});
+// a knock on a cube held in a hand (picked up, held still a moment, knocked as the author knocks the desk): never a
+// tap, and too short to be told as a move
+const heldKnock = m => {
+  m.tapsBefore = st(m).taps;
+  m.hand.grab('tilt', m.clock.t); m.run(1000);
+  const t0 = m.clock.t + 20, k = knockShape(1.33, 30), feel = m.b.feel;
+  m.b.feel = ms => { const r = [...feel(ms)]; r[0] += k(ms - t0); return r; };
+};
+const noTap = m => assert.equal(st(m).taps, m.tapsBefore, 'no tap counted');
+row('a knock on a held cube', heldKnock, 600, {
+  ...each([...SAGE_ONLINE, ...OFFLINE], { said: [], then: noTap }),
+  'the clock by hand': { said: [], then: all(noTap, clockIs('showing')) },
+  'the clock by itself': { said: [], then: all(noTap, clockIs('showing')) },
+  'the clock coming': { said: [], then: all(noTap, clockIs('leaving', 'forming', 'showing')) },
+  'the clock going': { said: [], then: all(noTap, clockIs('unforming', 'returning', 'off')) },
 });
 // a nudge: a move, out and back told once
 row('a nudge', gesture('nudge'), 3000, {
@@ -247,6 +263,7 @@ const ASK_CELLS = {
   'two taps': { said: [], then: askIs('waiting', 2) },
   'three taps': { said: ['update confirmed'], then: all(askIs('yes'), m => assert.equal(st(m).clockFace.on, false)) },
   'a hard knock': { said: [], then: askIs('waiting') },
+  'a knock on a held cube': { said: [], then: askIs('waiting', 0) },
   'a nudge': { said: [], then: untouched },
   'a tilt': { said: [], then: untouched },
   'a tip toward you': { said: [], then: untouched },

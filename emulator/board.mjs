@@ -12,7 +12,7 @@ import * as glyphs from './glyphs.mjs';
 import * as packed from './packed.mjs';
 import * as antenna from './antenna.mjs';
 import { Sprite, color565 } from './lgfx.mjs';
-import { Motion, REST_Y, REST_Z } from './motion.mjs';
+import { Motion, REST_Y, REST_Z, POISE_DEG, POISE_DPS, POISE_PX, POISE_TURN, POISE_TURN_DPS } from './motion.mjs';
 import * as clockface from './clock.mjs';
 import * as ask from './ask.mjs';
 
@@ -96,7 +96,7 @@ export class Board {
     this.doublePending = false; this.triplePending = false; this.lastKnock = 0; this.knocks = 0;   // the run of knocks
     this.runGiven = false; this.tripleGiven = false;          // a knock of the run came from "X": its triple never says yes
     this.askNow = ASK_NONE; this.askAt = 0; this.askWhy = '';  // the question of a new program
-    this.avg = 1; this.lastInstant = 0; this.joltPending = false; this.joltReport = null;            // imuTask's jolt, and the jolts classified
+    this.joltPending = false; this.joltReport = null;           // the jolts classified
     this.turnPending = false; this.turnReport = null; this.turnLog = false;   // every turn followed, said under "M 1"
     // the clock; its look is the board's Preferences there, and lasts here until the page is loaded again
     this.clockState = CLOCK_OFF; this.clockWant = false; this.clockByHand = true; this.clockLook = 2; this.clockSeq = -1;
@@ -383,7 +383,7 @@ export class Board {
     this.analogWrite(Math.trunc(this.blLevel));
   }
 
-  // ---------- imuTask(): one accelerometer reading, as its jolt in g ----------
+  // ---------- imuTask(): the motion sensor's samples, and the knocks found in them ----------
   // knock(): a knock at t, in the run of knocks (each 100 to 700 ms after the last: the second a double tap, the third
   // a triple) and as a tap (under 600 ms after a tap a knock is not a tap of its own; the third is the clock's). A run
   // with a knock given by "X" in it is marked: its triple never says yes to a new program.
@@ -399,18 +399,18 @@ export class Board {
     }
     if (!third && t - this.lastTap > TAP_GAP_MS) { this.lastTap = t; this.tapCount++; this.tapPending = true; }
   }
-  // sample(): one jolt by the tap rule (over the threshold, the cube calm, not shaking): a knock at once. A click on
-  // the page comes here with no motion; the hand's samples come through feelTo.
+  // sample(): a knock on the glass of this strength (g), given at once: a click on the page, and the tests' taps. The
+  // board has no such shortcut: it finds a knock in the samples once its ring has settled, about 130 ms after it, as
+  // feelTo does from the hand's; and like it, only on a cube standing still.
   sample(jolt, now = this.millis()) {
     if (jolt > this.peakJolt || now - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = now; }
-    if (jolt > this.tapThreshold && !this.mo.shaking && this.mo.calm) { this.lastInstant = now; this.knock(now); }
+    if (jolt >= this.tapThreshold && this.mo.still) this.knock(now);
   }
   // imuTask's motion, a sample a millisecond up to now (a page left in the background catches up on its last 2 s)
   feelTo(now) {
     if (this.imuAt < 0 || now - this.imuAt > 2000) this.imuAt = Math.max(0, now - 2000);
     for (let t = this.imuAt + 1; t <= now; t++) {
       const r = this.feel ? this.feel(t) : AT_REST;
-      const mag = Math.sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]), jolt = Math.abs(mag - this.avg);
       this.mo.tapG = this.tapThreshold;
       this.mo.step(r[0], r[1], r[2], r[3], r[4], r[5], 0.001, t);
       if (this.mo.shakePending) { this.shakeSecs = this.mo.shakeSecs; this.shakePending = true; this.mo.shakePending = false; }
@@ -424,13 +424,13 @@ export class Board {
       }
       if (this.mo.joltPending) {
         const m = this.mo;
-        this.joltReport = { g: m.joltPeak, ms: m.joltMs, tilt: m.joltTilt, turn: m.joltTurn, as: ['ignored', 'tap', 'move'][m.joltAs] };
+        this.joltReport = { g: m.joltPeak, ms: m.joltMs, tilt: m.joltTilt, turn: m.joltTurn, rest: m.joltRest, ring: m.joltRing, as: ['ignored', 'tap', 'move', 'handled'][m.joltAs] };
         this.joltPending = true; m.joltPending = false;
       }
-      this.avg += (mag - this.avg) * 0.008;
-      this.sample(jolt, t);
-      // a knock the tap rule refused (the cube still rattling, or shaking a moment): a tap all the same, from its start
-      if (this.mo.knockPending) { this.mo.knockPending = false; if (!(this.lastInstant && this.lastInstant >= this.mo.knockAt - 20)) this.knock(this.mo.knockAt); }
+      const jolt = Math.sqrt(this.mo.linX * this.mo.linX + this.mo.linY * this.mo.linY + this.mo.linZ * this.mo.linZ);   // the move, as T holds a knock's peak
+      if (jolt > this.peakJolt || t - this.peakAt > 4000) { this.peakJolt = jolt; this.peakAt = t; }
+      // a knock once motion.h has seen its ring settle, from when it began
+      if (this.mo.knockPending) { this.mo.knockPending = false; this.knock(this.mo.knockAt); }
     }
     this.imuAt = now;
   }
@@ -893,7 +893,7 @@ export class Board {
     if (this.joltPending) {
       this.joltPending = false;
       const r = this.joltReport;
-      if (this.turnLog) this.say(`jolt g=${r.g.toFixed(2)} ms=${r.ms} tilt=${r.tilt.toFixed(0)} turn=${r.turn.toFixed(0)} as=${r.as}`);
+      if (this.turnLog) this.say(`jolt g=${r.g.toFixed(2)} ms=${r.ms} tilt=${r.tilt.toFixed(0)} turn=${r.turn.toFixed(0)} rest=${r.rest} ring=${r.ring} as=${r.as}`);
     }
     if (this.turnPending) {
       this.turnPending = false;
@@ -995,7 +995,8 @@ export class Board {
     // underneath; it rolls by the whole picture moving sideways.
     const m = this.mo, l = m.lean, lv = m.leanRate, sl = m.slide;
     const pl = this.balanceBoth ? m.pitch : 0, pv = this.balanceBoth ? m.pitchRate : 0, tl = this.balanceTurn ? m.turn : 0, tv = this.balanceTurn ? m.turnRate : 0;
-    if (!this.clockOn() && this.balanceSeq >= 0 && (Math.abs(l) >= 2 || Math.abs(lv) >= 40 || Math.abs(sl) >= 3 || Math.abs(pl) >= 2 || Math.abs(pv) >= 40 || Math.abs(tl) >= 4 || Math.abs(tv) >= 60)) {
+    if (!this.clockOn() && this.balanceSeq >= 0 && (Math.abs(l) >= POISE_DEG || Math.abs(lv) >= POISE_DPS || Math.abs(sl) >= POISE_PX || Math.abs(pl) >= POISE_DEG ||
+      Math.abs(pv) >= POISE_DPS || Math.abs(tl) >= POISE_TURN || Math.abs(tv) >= POISE_TURN_DPS)) {   // the same balance a knock is refused in
       this.balancing = true; this.settledAt = now;
     } else if (this.balancing && (this.clockOn() || now - this.settledAt > 300)) this.balancing = false;    // with the clock on, its body does not answer
     let src = A.src[cur], shown = idx;
