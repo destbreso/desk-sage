@@ -96,8 +96,10 @@
 //
 // Wi-Fi (once set up): it joins your network as sage.local and takes the same commands over TCP
 // port 4210, so the bridge can drive it without a USB data cable. A connection must start with
-// "k <token>" (the pairing token from setup) or it's dropped. Replies go to USB and to the
-// network client. It also sets its clock from the internet, so it sleeps at night on its own.
+// "k <token>" (the pairing token from setup) within 5 s or it's dropped; until it has paired it waits
+// beside the paired one, which it replaces only then, so a stranger on the network cannot cut the bridge
+// off. Replies go to USB and to the paired client. It also sets its clock from the internet, so it
+// sleeps at night on its own.
 //
 // Updates over Wi-Fi (tools/ota.py does all this): a small web server on port 80, every request
 // carrying the pairing token in X-Sage-Token (compared in constant time).
@@ -734,7 +736,9 @@ constexpr uint16_t NET_PORT = 4210;
 static String wifiSsid, netToken, tzRule;     // from flash (Preferences "sage"); password stays there
 static bool wifiStarted = false, mdnsUp = false, netAuthed = false;
 static WiFiServer server(NET_PORT);
-static WiFiClient net;
+static WiFiClient net;                         // the paired client: the bridge
+static WiFiClient joining;                     // a newer connection, until it pairs or JOIN_MS runs out
+constexpr uint32_t JOIN_MS = 5000;
 // The pairing token, compared in constant time for its length (no early exit at the first byte that differs). The
 // length is not secret: the setup makes every token the same length.
 static bool tokenIs(const String& given) {
@@ -1083,7 +1087,7 @@ static void askHands() {
     triplePending = false;
     if (askNow == ASK_WAITING && !tripleGiven) { askNow = ASK_YES; askAt = millis(); lastFrame = -1; say("update confirmed"); }
   }
-  tapPending = doublePending = twistPending = shakePending = spunPending = movedPending = false;
+  tapPending = false; doublePending = false; twistPending = false; shakePending = false; spunPending = false; movedPending = false;
   reportMotion();
 }
 
@@ -1120,11 +1124,7 @@ static void setWifi(String a);
 static void wifiReport();
 static void handleLine(String ln, bool fromNet = false) {
   ln.trim(); if (!ln.length()) return;
-  if (fromNet && !netAuthed) {                 // a network client must pair first
-    if (ln.startsWith("k ") && tokenIs(ln.substring(2))) { netAuthed = true; net.println("ok paired"); heardFromHost(); }
-    else { net.println("err pairing"); net.stop(); }
-    return;
-  }
+  if (fromNet && !netAuthed) return;           // only a paired client's lines come here (pollNet pairs a new one)
   char cmd = ln[0];
   if (cmd == 'w') { if (fromNet) say("err w is USB only"); else setWifi(ln.substring(1)); return; }
   if (cmd == 'W') return wifiReport();
@@ -1263,8 +1263,26 @@ static void pollNet() {
     else if (!downSince) downSince = now;
     else if (now - downSince > 20000 && now - lastTry > 20000) { lastTry = now; WiFi.reconnect(); Serial.println("wifi trying again"); }
   }
+  // A new connection waits beside the paired one: its first line must pair it (newest of those waiting wins), and only
+  // then does it replace the paired client. One that says anything else, or nothing for JOIN_MS, is dropped.
+  static String joinBuf; static uint32_t joinAt = 0;
   WiFiClient c = server.accept();
-  if (c) { if (net) net.stop(); net = c; net.setNoDelay(true); netAuthed = false; buf = ""; }  // newest wins
+  if (c) { if (joining) joining.stop(); joining = c; joining.setNoDelay(true); joinBuf = ""; joinAt = now; }
+  if (joining) {
+    if (!joining.connected() || now - joinAt > JOIN_MS) { joining.stop(); joining = WiFiClient(); }
+    else while (joining.available()) {
+      char ch = joining.read();
+      if (ch != '\n' && ch != '\r') { if (joinBuf.length() < 240) joinBuf += ch; continue; }
+      joinBuf.trim();
+      if (!joinBuf.length()) continue;
+      if (joinBuf.startsWith("k ") && tokenIs(joinBuf.substring(2))) {
+        if (net) net.stop();
+        net = joining; joining = WiFiClient(); netAuthed = true; buf = "";
+        net.println("ok paired"); heardFromHost();
+      } else { joining.println("err pairing"); joining.stop(); joining = WiFiClient(); }
+      break;                                     // what follows the pairing line is the paired client's, read below
+    }
+  }
   if (!net) return;
   if (!net.connected()) { net.stop(); netAuthed = false; return; }
   while (net.available()) {
