@@ -24,7 +24,7 @@ longhaul after 10 min), and with no bridge it fidgets and answers taps on its ow
 Chat and Cowork have no hooks, so a small helper (tools/appwatch, its own login
 item) reads the Claude app's accessibility tree and posts page states to /app.
 
-Two Claude accounts (personal and work) can run side by side: Claude Switcher starts each as its own
+Two Claude accounts (personal and work) can run side by side, each as its own
 copy of the app, the work one with its own data folder (Claude-Work) and Claude Code settings
 (~/.claude-work, which has the same hooks and status line). Both feed the same mood, and the usage
 colour follows whichever account is closer to a limit. See account_of_config.
@@ -715,7 +715,7 @@ class Calendar:
 
 
 # ---- Claude accounts ----
-# Claude Switcher runs each account as its own copy of the Claude app: personal with the default
+# Each account can run as its own copy of the Claude app: personal with the default
 # folders, any other with --user-data-dir=~/Library/Application Support/Claude-<Name> and
 # CLAUDE_CONFIG_DIR=~/.claude-<name>. Personal is the plain default everywhere in the bridge; another
 # account's Chat/Cowork sessions are "app:<account>:<name>" and its usage keys "<account>:five_hour".

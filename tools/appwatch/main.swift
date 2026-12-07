@@ -18,7 +18,7 @@
 //              deliberately broad so new signals only need changes in the bridge, not a rebuild.
 // No message text is sent: static text is only included when it is short and matches status words.
 //
-// Every running copy of the app is read: Claude Switcher runs each account as its own copy, with
+// Every running copy of the app is read: each account can run as its own copy, with
 // --user-data-dir=~/Library/Application Support/Claude-<Name> (personal uses the default folder).
 // Each copy is reported separately, tagged with its account ("personal", "work", ...).
 //

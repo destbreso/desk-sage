@@ -639,7 +639,7 @@ WORK_TRANSCRIPT = "/Users/me/.claude-work/projects/-x/abc.jsonl"
 
 
 class TwoAccounts(BridgeTest):
-    """Personal and work Claude accounts running side by side (Claude Switcher)."""
+    """Personal and work Claude accounts running side by side, each its own copy of the app."""
     def copy(self, account, title=None, buttons=(), sidebar=()):
         c = {"account": account, "pages": {}, "sidebar": [{"row": r, "status": st} for r, st in sidebar], "tabs": [], "labels": []}
         if title: c["pages"][title] = {"buttons": list(buttons), "statuses": [], "markers": []}
